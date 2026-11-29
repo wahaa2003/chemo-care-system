@@ -49,19 +49,47 @@ async function refreshMessages() {
   if (!patientId) return
 
   try {
+    pageError.value = ''
+
+    console.log('1. 開始載入訊息')
     await loadMessages(patientId)
 
-    // 將護理師傳來、尚未讀取的訊息標記為已讀
+    console.log('2. 訊息載入成功')
+    console.log('目前病人 UID：', patientId)
+
     const unread = messages.value.filter(
       item =>
         item.senderRole === 'nurse' &&
         item.isRead === false
     )
 
+    console.log('3. 未讀訊息數量：', unread.length)
+
     for (const item of unread) {
-      await markMessageAsRead(item.id)
+      console.log('4. 準備更新訊息：', {
+        id: item.id,
+        patientId: item.patientId,
+        nurseId: item.nurseId,
+        senderId: item.senderId,
+        senderRole: item.senderRole,
+        isRead: item.isRead,
+      })
+
+      try {
+        await markMessageAsRead(item.id)
+        console.log('5. 已讀更新成功：', item.id)
+      } catch (err) {
+        console.error('5. 已讀更新失敗：', {
+          messageId: item.id,
+          error: err,
+          messageData: item,
+        })
+        throw err
+      }
     }
   } catch (err) {
+    console.error('訊息頁面錯誤：', err)
+
     pageError.value = err instanceof Error
       ? err.message
       : '讀取訊息失敗'

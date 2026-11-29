@@ -7,7 +7,7 @@ import type {
 definePageMeta({
   middleware: 'auth',
 })
-
+import type { CareRecordStatus } from '~/composables/useCareRecords'
 const { profile, logout } = useAuth()
 
 const {
@@ -18,6 +18,168 @@ const {
   loadDashboard,
   updateReportStatus,
 } = useNurseDashboard()
+
+// ==============================
+// 護理師照護處置紀錄
+// ==============================
+
+const {
+  records: careRecords,
+  loading: careRecordsLoading,
+  error: careRecordsError,
+  loadCareRecords,
+  createCareRecord,
+  updateCareRecord,
+} = useCareRecords()
+
+// 照護紀錄表單
+const careAssessment = ref('')
+const careIntervention = ref('')
+const careFollowUpPlan = ref('')
+
+// 照護紀錄處理狀態
+const careStatus = ref<CareRecordStatus>('pending')
+
+// 正在編輯的紀錄 ID
+const editingCareRecordId = ref<string | null>(null)
+
+// 儲存狀態
+const isSavingCareRecord = ref(false)
+
+// 操作訊息
+const careRecordMessage = ref('')
+const careRecordErrorMessage = ref('')
+
+// 清空表單
+function resetCareRecordForm() {
+  careAssessment.value = ''
+  careIntervention.value = ''
+  careFollowUpPlan.value = ''
+  careStatus.value = 'pending'
+  editingCareRecordId.value = null
+  careRecordMessage.value = ''
+  careRecordErrorMessage.value = ''
+}
+
+// 將 Firestore 時間轉換成 Date
+function formatCareRecordDate(value: any): string {
+  if (!value) return '時間尚未取得'
+
+  const date = value instanceof Date
+    ? value
+    : typeof value.toDate === 'function'
+      ? value.toDate()
+      : null
+
+  if (!date) return '時間尚未取得'
+
+  return formatDate(date)
+}
+
+// 取得照護紀錄狀態中文
+function careStatusText(status: CareRecordStatus) {
+  const map: Record<CareRecordStatus, string> = {
+    pending: '待處理',
+    in_progress: '處理中',
+    completed: '已完成',
+  }
+
+  return map[status] || '未知'
+}
+
+// 開始編輯照護紀錄
+function editCareRecord(record: {
+  id: string
+  assessment: string
+  intervention: string
+  followUpPlan: string
+  status: CareRecordStatus
+}) {
+  editingCareRecordId.value = record.id
+  careAssessment.value = record.assessment
+  careIntervention.value = record.intervention
+  careFollowUpPlan.value = record.followUpPlan
+  careStatus.value = record.status
+
+  careRecordMessage.value = ''
+  careRecordErrorMessage.value = ''
+}
+
+// 儲存照護紀錄
+async function saveCareRecord() {
+  const item = selectedItem.value
+
+  if (!item) {
+    careRecordErrorMessage.value = '找不到目前選取的病人回報。'
+    return
+  }
+
+  if (
+    !careAssessment.value.trim() &&
+    !careIntervention.value.trim() &&
+    !careFollowUpPlan.value.trim()
+  ) {
+    careRecordErrorMessage.value = '請至少填寫一項照護內容。'
+    return
+  }
+
+  isSavingCareRecord.value = true
+  careRecordErrorMessage.value = ''
+  careRecordMessage.value = ''
+
+  try {
+    if (editingCareRecordId.value) {
+      // 更新既有紀錄
+      await updateCareRecord(
+        editingCareRecordId.value,
+        {
+          assessment: careAssessment.value,
+          intervention: careIntervention.value,
+          followUpPlan: careFollowUpPlan.value,
+          status: careStatus.value,
+        }
+      )
+
+      careRecordMessage.value = '照護紀錄已更新。'
+    } else {
+      // 新增紀錄
+      await createCareRecord({
+        patientId: item.patientId,
+        reportId: item.id,
+        assessment: careAssessment.value,
+        intervention: careIntervention.value,
+        followUpPlan: careFollowUpPlan.value,
+      })
+
+      careRecordMessage.value = '照護紀錄已新增。'
+    }
+
+    // 重新載入目前病人的照護紀錄
+    await loadCareRecords(item.patientId)
+
+    // 清空表單
+    careAssessment.value = ''
+    careIntervention.value = ''
+    careFollowUpPlan.value = ''
+    careStatus.value = 'pending'
+    editingCareRecordId.value = null
+
+  } catch (error) {
+    console.error('儲存照護紀錄失敗：', error)
+
+    careRecordErrorMessage.value =
+      error instanceof Error
+        ? error.message
+        : '儲存失敗，請稍後再試。'
+  } finally {
+    isSavingCareRecord.value = false
+  }
+}
+
+// 取消編輯
+function cancelCareRecordEdit() {
+  resetCareRecordForm()
+}
 
 // 目前選取的回報
 const selectedReport = ref<string | null>(null)
@@ -31,6 +193,31 @@ const selectedItem = computed(() => {
   return reports.value.find(
     item => item.id === selectedReport.value
   ) || null
+})
+
+// 目前症狀回報所對應的照護紀錄
+const selectedCareRecords = computed(() => {
+  const item = selectedItem.value
+
+  if (!item) return []
+
+  return careRecords.value
+    .filter(record => record.reportId === item.id)
+    .sort((a, b) => {
+      const timeA = a.createdAt?.toDate
+        ? a.createdAt.toDate().getTime()
+        : a.createdAt instanceof Date
+          ? a.createdAt.getTime()
+          : 0
+
+      const timeB = b.createdAt?.toDate
+        ? b.createdAt.toDate().getTime()
+        : b.createdAt instanceof Date
+          ? b.createdAt.getTime()
+          : 0
+
+      return timeB - timeA
+    })
 })
 
 // ==============================
@@ -664,8 +851,27 @@ function formatDate(date: Date | null) {
 }
 
 // 點擊回報
-function openReport(id: string) {
+async function openReport(id: string) {
   selectedReport.value = id
+
+  // 切換回報時，先清空表單
+  resetCareRecordForm()
+
+  const item = reports.value.find(report => report.id === id)
+
+  if (!item) return
+
+  try {
+    // 載入該病人的護理師照護紀錄
+    await loadCareRecords(item.patientId)
+  } catch (error) {
+    console.error('載入照護紀錄失敗：', error)
+
+    careRecordErrorMessage.value =
+      error instanceof Error
+        ? error.message
+        : '無法載入照護紀錄。'
+  }
 }
 
 // 關閉詳細資料
@@ -1368,6 +1574,159 @@ onMounted(async () => {
               不應只透過訊息等待回覆，請依照院方緊急聯絡及就醫流程處理。
             </p>
           </div>
+
+          <!-- ============================== -->
+          <!-- 護理師照護處置紀錄 -->
+          <!-- ============================== -->
+
+          <section class="care-record-section">
+
+            <div class="care-record-heading">
+              <div>
+                <h3>護理師照護處置紀錄</h3>
+                <p>
+                  記錄本次症狀回報的評估、處置及後續追蹤計畫。
+                </p>
+              </div>
+
+              <span class="care-record-count">
+                {{ selectedCareRecords.length }} 筆紀錄
+              </span>
+            </div>
+
+            <!-- 新增 / 編輯表單 -->
+
+            <div class="care-record-form">
+
+              <div class="care-form-title">
+                {{ editingCareRecordId ? '編輯照護紀錄' : '新增照護紀錄' }}
+              </div>
+
+              <div class="care-form-field">
+                <label for="care-assessment">
+                  一、護理評估
+                </label>
+
+                <textarea id="care-assessment" v-model="careAssessment" rows="3"
+                  placeholder="例如：病人回報雙手持續麻木，程度 5/5，行走時有不穩情形。"></textarea>
+              </div>
+
+              <div class="care-form-field">
+                <label for="care-intervention">
+                  二、護理處置
+                </label>
+
+                <textarea id="care-intervention" v-model="careIntervention" rows="3"
+                  placeholder="例如：已透過電話聯繫病人，確認症狀發生時間及目前活動情形。"></textarea>
+              </div>
+
+              <div class="care-form-field">
+                <label for="care-follow-up">
+                  三、後續追蹤計畫
+                </label>
+
+                <textarea id="care-follow-up" v-model="careFollowUpPlan" rows="3"
+                  placeholder="例如：請病人持續觀察麻木變化，並依醫療團隊指示安排後續評估。"></textarea>
+              </div>
+
+              <!-- 編輯時才顯示狀態選擇 -->
+
+              <div v-if="editingCareRecordId" class="care-form-field">
+                <label for="care-status">
+                  處理進度
+                </label>
+
+                <select id="care-status" v-model="careStatus">
+                  <option value="pending">待處理</option>
+                  <option value="in_progress">處理中</option>
+                  <option value="completed">已完成</option>
+                </select>
+              </div>
+
+              <p v-if="careRecordErrorMessage" class="care-form-error">
+                {{ careRecordErrorMessage }}
+              </p>
+
+              <p v-if="careRecordMessage" class="care-form-success">
+                {{ careRecordMessage }}
+              </p>
+
+              <div class="care-form-actions">
+
+                <button type="button" class="care-save-button" :disabled="isSavingCareRecord" @click="saveCareRecord">
+                  {{
+                    isSavingCareRecord
+                      ? '儲存中...'
+                      : editingCareRecordId
+                        ? '儲存修改'
+                        : '新增照護紀錄'
+                  }}
+                </button>
+
+                <button v-if="editingCareRecordId" type="button" class="care-cancel-button"
+                  @click="cancelCareRecordEdit">
+                  取消編輯
+                </button>
+
+              </div>
+
+            </div>
+
+            <!-- 歷史照護紀錄 -->
+
+            <div class="care-history">
+
+              <h4>本次回報的照護紀錄</h4>
+
+              <div v-if="careRecordsLoading" class="care-empty">
+                正在載入照護紀錄...
+              </div>
+
+              <div v-else-if="selectedCareRecords.length === 0" class="care-empty">
+                目前尚無照護處置紀錄。
+              </div>
+
+              <article v-for="record in selectedCareRecords" :key="record.id" class="care-record-card">
+
+                <div class="care-record-card-header">
+
+                  <span class="care-status-badge" :class="'care-status-' + record.status">
+                    {{ careStatusText(record.status) }}
+                  </span>
+
+                  <span class="care-record-time">
+                    {{ formatCareRecordDate(record.createdAt) }}
+                  </span>
+
+                </div>
+
+                <div v-if="record.assessment" class="care-record-content">
+                  <strong>護理評估</strong>
+                  <p>{{ record.assessment }}</p>
+                </div>
+
+                <div v-if="record.intervention" class="care-record-content">
+                  <strong>護理處置</strong>
+                  <p>{{ record.intervention }}</p>
+                </div>
+
+                <div v-if="record.followUpPlan" class="care-record-content">
+                  <strong>後續追蹤計畫</strong>
+                  <p>{{ record.followUpPlan }}</p>
+                </div>
+
+                <div class="care-record-card-footer">
+                  <button type="button" class="care-edit-button" @click="editCareRecord(record)">
+                    編輯此紀錄
+                  </button>
+                </div>
+
+              </article>
+
+            </div>
+
+          </section>
+
 
           <h3>處理狀態</h3>
           <!-- 前往訊息頁面 -->
@@ -2626,5 +2985,277 @@ onMounted(async () => {
   color: #a0aab8;
   font-size: 12px;
   margin: 0;
+}
+
+/* ==============================
+   護理師照護處置紀錄
+============================== */
+
+.care-record-section {
+  margin-top: 28px;
+  padding-top: 23px;
+  border-top: 1px solid #edf0f4;
+}
+
+.care-record-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 17px;
+}
+
+.care-record-heading h3 {
+  margin: 0 0 7px;
+  font-size: 16px;
+  color: #35465d;
+}
+
+.care-record-heading p {
+  margin: 0;
+  color: #8b98a9;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.care-record-count {
+  flex-shrink: 0;
+  padding: 6px 10px;
+  background: #edf3fb;
+  color: #527ba8;
+  border-radius: 20px;
+  font-size: 11px;
+}
+
+/* 表單 */
+
+.care-record-form {
+  padding: 18px;
+  background: #f7f9fc;
+  border: 1px solid #e5eaf0;
+  border-radius: 12px;
+}
+
+.care-form-title {
+  color: #43556c;
+  font-size: 14px;
+  font-weight: 700;
+  margin-bottom: 17px;
+}
+
+.care-form-field {
+  margin-bottom: 16px;
+}
+
+.care-form-field label {
+  display: block;
+  color: #52647b;
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+
+.care-form-field textarea,
+.care-form-field select {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid #dfe6ee;
+  border-radius: 9px;
+  background: white;
+  color: #35465d;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.7;
+  outline: none;
+  resize: vertical;
+}
+
+.care-form-field textarea:focus,
+.care-form-field select:focus {
+  border-color: #86a9d0;
+  box-shadow: 0 0 0 3px rgba(126, 164, 206, 0.12);
+}
+
+.care-form-field textarea::placeholder {
+  color: #aab4c1;
+}
+
+.care-form-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 17px;
+}
+
+.care-save-button,
+.care-cancel-button {
+  padding: 11px 17px;
+  border-radius: 9px;
+  font-size: 13px;
+  cursor: pointer;
+  transition: 0.15s;
+}
+
+.care-save-button {
+  border: 1px solid #527ba8;
+  background: #527ba8;
+  color: white;
+}
+
+.care-save-button:hover {
+  background: #416b98;
+}
+
+.care-save-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.care-cancel-button {
+  border: 1px solid #dce4ed;
+  background: white;
+  color: #718198;
+}
+
+.care-form-error,
+.care-form-success {
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 10px 0;
+}
+
+.care-form-error {
+  color: #c75248;
+}
+
+.care-form-success {
+  color: #468b64;
+}
+
+/* 歷史紀錄 */
+
+.care-history {
+  margin-top: 25px;
+}
+
+.care-history h4 {
+  font-size: 14px;
+  color: #43556c;
+  margin: 0 0 14px;
+}
+
+.care-empty {
+  padding: 22px 15px;
+  text-align: center;
+  background: #f8fafc;
+  border: 1px dashed #dce4ed;
+  border-radius: 10px;
+  color: #9aa5b4;
+  font-size: 12px;
+}
+
+.care-record-card {
+  padding: 16px;
+  margin-bottom: 12px;
+  border: 1px solid #e5eaf0;
+  border-radius: 11px;
+  background: white;
+}
+
+.care-record-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 15px;
+}
+
+.care-status-badge {
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.care-status-pending {
+  background: #fff7e5;
+  color: #ad8125;
+}
+
+.care-status-in_progress {
+  background: #edf3fb;
+  color: #527ba8;
+}
+
+.care-status-completed {
+  background: #edf8f1;
+  color: #468b64;
+}
+
+.care-record-time {
+  color: #9aa5b4;
+  font-size: 11px;
+}
+
+.care-record-content {
+  margin-bottom: 13px;
+}
+
+.care-record-content strong {
+  display: block;
+  color: #527ba8;
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+
+.care-record-content p {
+  margin: 0;
+  color: #53677f;
+  font-size: 13px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.care-record-card-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 10px;
+  border-top: 1px solid #edf0f4;
+}
+
+.care-edit-button {
+  padding: 7px 12px;
+  border: 1px solid #dce4ed;
+  border-radius: 8px;
+  background: white;
+  color: #527ba8;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.care-edit-button:hover {
+  background: #edf4fb;
+}
+
+/* 手機版 */
+
+@media (max-width: 600px) {
+  .care-record-heading {
+    flex-direction: column;
+  }
+
+  .care-record-form {
+    padding: 14px;
+  }
+
+  .care-form-actions {
+    flex-direction: column;
+  }
+
+  .care-save-button,
+  .care-cancel-button {
+    width: 100%;
+  }
 }
 </style>
