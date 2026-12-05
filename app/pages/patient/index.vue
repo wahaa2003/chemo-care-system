@@ -85,17 +85,25 @@ async function handleLogout() {
         <article class="feature-card">
           <div class="feature-top">
             <span class="feature-icon">✓</span>
-            <span class="feature-number">02</span>
+            <span class="feature-number">03</span>
           </div>
+
           <h3>居家照護清單</h3>
-          <p>記錄每日生活照護項目的完成情形，建立規律的居家照護習慣。</p>
-          <span class="coming-soon">下一階段開發</span>
+
+          <p>
+            記錄每日喝水、營養、活動、休息及口腔照護，
+            建立規律的居家照護習慣。
+          </p>
+
+          <NuxtLink to="/patient/checklist" class="feature-link">
+            開始今日照護 →
+          </NuxtLink>
         </article>
 
         <article class="feature-card">
           <div class="feature-top">
             <span class="feature-icon">✉</span>
-            <span class="feature-number">03</span>
+            <span class="feature-number">04</span>
           </div>
           <h3>醫病留言本</h3>
           <p>整理下次門診想詢問醫療團隊的問題，方便後續溝通與追蹤。</p>
@@ -105,7 +113,7 @@ async function handleLogout() {
         <article class="feature-card">
           <div class="feature-top">
             <span class="feature-icon">☏</span>
-            <span class="feature-number">04</span>
+            <span class="feature-number">05</span>
           </div>
           <h3>護理師訊息</h3>
           <p>查看護理師的關懷與回覆，維持病人與醫療團隊的雙向聯繫。</p>
@@ -152,9 +160,12 @@ async function handleLogout() {
 .dashboard {
   width: 100%;
   max-width: 1000px;
+  min-height: 100vh;
   margin: 0 auto;
-  padding: 20px 24px 50px;
-  color: #343b30;
+  padding: 30px 24px 55px;
+  color: #493d35;
+  background: #fbf5ed;
+  font-size: 17px;
 }
 
 .dashboard-header {
@@ -163,89 +174,93 @@ async function handleLogout() {
   align-items: flex-start;
   gap: 20px;
   padding-bottom: 28px;
-  border-bottom: 1px solid #e1e3e2;
+  border-bottom: 1px solid #eadbce;
 }
 
 .eyebrow,
 .section-eyebrow {
   margin-bottom: 10px;
-  color: #7489a0;
-  font-size: 0.72rem;
+  color: #b47d63;
+  font-size: 0.85rem;
   letter-spacing: 1.6px;
+  font-weight: 700;
 }
 
 .dashboard-header h1 {
   margin-bottom: 10px;
-  font-size: 2rem;
-  font-weight: 650;
+  font-size: 2.2rem;
+  font-weight: 700;
+  color: #493d35;
 }
 
 .subtitle {
-  color: #858981;
-  font-size: 0.9rem;
+  color: #88776b;
+  font-size: 1.05rem;
   line-height: 1.8;
 }
 
 .logout-button {
-  padding: 9px 18px;
-  border: 1px solid #dfe2e3;
-  border-radius: 6px;
-  background: transparent;
-  color: #68736f;
-  font-size: 0.85rem;
+  padding: 11px 19px;
+  border: 1px solid #e8d7c8;
+  border-radius: 10px;
+  background: #fffdf9;
+  color: #906a55;
+  font-size: 0.95rem;
   cursor: pointer;
-  transition: background 0.2s, border-color 0.2s;
+  transition: 0.2s;
 }
 
 .logout-button:hover {
-  border-color: #7489a0;
-  background: #eef1f3;
+  border-color: #c9977e;
+  background: #f8eae0;
 }
 
 .welcome-section {
   display: flex;
   align-items: center;
-  gap: 20px;
-  margin: 30px 0 42px;
-  padding: 26px;
-  border-left: 4px solid #7489a0;
-  background: #edf1f3;
+  gap: 22px;
+  margin: 32px 0 45px;
+  padding: 30px;
+  border-left: 5px solid #c68d73;
+  border-radius: 0 17px 17px 0;
+  background: #f5e8dc;
 }
 
 .welcome-icon {
   display: grid;
   place-items: center;
-  width: 50px;
-  height: 50px;
+  width: 62px;
+  height: 62px;
   flex-shrink: 0;
-  border-radius: 50%;
-  background: #7489a0;
+  border-radius: 18px;
+  background: #d9a38b;
   color: white;
-  font-size: 27px;
+  font-size: 32px;
 }
 
 .welcome-label {
-  margin-bottom: 5px;
-  color: #7489a0;
-  font-size: 0.68rem;
-  letter-spacing: 1.4px;
+  margin-bottom: 7px;
+  color: #a66e55;
+  font-size: 0.82rem;
+  letter-spacing: 1.5px;
 }
 
 .welcome-section h2 {
-  margin-bottom: 8px;
-  font-size: 1.2rem;
-  font-weight: 650;
+  margin-bottom: 9px;
+  color: #594439;
+  font-size: 1.55rem;
+  font-weight: 700;
 }
 
 .welcome-section p:last-child {
-  color: #727e85;
-  font-size: 0.9rem;
-  line-height: 1.8;
+  color: #806d60;
+  font-size: 1rem;
+  line-height: 1.9;
 }
 
 .dashboard-section,
 .account-section {
-  margin-top: 38px;
+  margin-top: 42px;
 }
 
 .section-heading {
@@ -253,41 +268,44 @@ async function handleLogout() {
   justify-content: space-between;
   align-items: flex-end;
   gap: 15px;
-  margin-bottom: 20px;
+  margin-bottom: 22px;
 }
 
 .section-eyebrow {
-  margin-bottom: 6px;
-  font-size: 0.68rem;
+  margin-bottom: 7px;
+  font-size: 0.78rem;
 }
 
 .section-heading h2 {
-  font-size: 1.3rem;
-  font-weight: 650;
+  color: #594439;
+  font-size: 1.55rem;
+  font-weight: 700;
 }
 
 .section-count {
-  color: #8b918e;
-  font-size: 0.78rem;
+  color: #9a8272;
+  font-size: 0.9rem;
 }
 
 .feature-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: 19px;
 }
 
 .feature-card {
-  padding: 23px;
-  border: 1px solid #e1e3e2;
-  border-radius: 9px;
-  background: rgba(255, 255, 255, 0.72);
-  transition: border-color 0.2s, transform 0.2s;
+  padding: 26px;
+  border: 1px solid #eddfd2;
+  border-radius: 16px;
+  background: #fffdf9;
+  box-shadow: 0 5px 16px rgba(119, 82, 56, 0.045);
+  transition: 0.2s;
 }
 
 .feature-card:hover {
-  border-color: #aab8c5;
-  transform: translateY(-2px);
+  border-color: #d5ad97;
+  transform: translateY(-3px);
+  box-shadow: 0 8px 20px rgba(119, 82, 56, 0.09);
 }
 
 .feature-top {
@@ -299,54 +317,54 @@ async function handleLogout() {
 .feature-icon {
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 8px;
-  background: #edf1f3;
-  color: #526b88;
-  font-size: 1.4rem;
+  width: 50px;
+  height: 50px;
+  border-radius: 15px;
+  background: #f8e9df;
+  color: #ad765e;
+  font-size: 1.7rem;
 }
 
 .feature-number {
-  color: #a3aaa9;
-  font-size: 0.75rem;
+  color: #c3a895;
+  font-size: 0.85rem;
   letter-spacing: 1px;
 }
 
 .feature-card h3 {
-  margin: 17px 0 9px;
-  color: #343b30;
-  font-size: 1rem;
-  font-weight: 650;
+  margin: 19px 0 11px;
+  color: #594439;
+  font-size: 1.25rem;
+  font-weight: 700;
 }
 
 .feature-card p {
-  min-height: 58px;
-  color: #858981;
-  font-size: 0.87rem;
-  line-height: 1.8;
+  min-height: 75px;
+  color: #88776b;
+  font-size: 1rem;
+  line-height: 1.9;
 }
 
 .coming-soon {
   display: inline-block;
   margin-top: 14px;
-  padding: 5px 10px;
-  border-radius: 4px;
-  background: #f0f1ed;
-  color: #858d87;
-  font-size: 0.72rem;
+  padding: 7px 12px;
+  border-radius: 8px;
+  background: #f5eee6;
+  color: #927c6c;
+  font-size: 0.85rem;
 }
 
 .account-section {
-  padding-top: 30px;
-  border-top: 1px solid #e1e3e2;
+  padding-top: 32px;
+  border-top: 1px solid #eadbce;
 }
 
 .account-card {
-  padding: 5px 22px;
-  border: 1px solid #e1e3e2;
-  border-radius: 9px;
-  background: rgba(255, 255, 255, 0.72);
+  padding: 5px 24px;
+  border: 1px solid #eddfd2;
+  border-radius: 15px;
+  background: #fffdf9;
 }
 
 .account-row {
@@ -354,9 +372,9 @@ async function handleLogout() {
   justify-content: space-between;
   align-items: center;
   gap: 20px;
-  padding: 16px 0;
-  border-bottom: 1px solid #eceeeb;
-  font-size: 0.9rem;
+  padding: 19px 0;
+  border-bottom: 1px solid #f1e7df;
+  font-size: 1rem;
 }
 
 .account-row:last-child {
@@ -364,33 +382,54 @@ async function handleLogout() {
 }
 
 .account-row span {
-  color: #858981;
+  color: #927f72;
 }
 
 .account-row strong {
-  color: #343b30;
-  font-weight: 600;
+  color: #594439;
+  font-weight: 650;
   text-align: right;
   overflow-wrap: anywhere;
 }
 
 .role-label {
-  color: #526b88 !important;
+  color: #a66e55 !important;
 }
 
 .dashboard-footer {
-  margin-top: 42px;
-  padding-top: 20px;
-  border-top: 1px solid #e1e3e2;
-  color: #a0a49e;
-  font-size: 0.72rem;
+  margin-top: 45px;
+  padding-top: 22px;
+  border-top: 1px solid #eadbce;
+  color: #a48d7e;
+  font-size: 0.85rem;
   text-align: center;
   letter-spacing: 0.5px;
 }
 
+.message-link,
+.feature-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 15px;
+  padding: 12px 18px;
+  border-radius: 10px;
+  background: #b97861;
+  color: white;
+  text-decoration: none;
+  font-size: 0.95rem;
+  font-weight: 650;
+  transition: background 0.2s;
+}
+
+.message-link:hover,
+.feature-link:hover {
+  background: #a56650;
+}
+
 @media (max-width: 600px) {
   .dashboard {
-    padding: 16px 18px 35px;
+    padding: 22px 16px 40px;
   }
 
   .dashboard-header {
@@ -398,7 +437,7 @@ async function handleLogout() {
   }
 
   .dashboard-header h1 {
-    font-size: 1.6rem;
+    font-size: 1.85rem;
   }
 
   .logout-button {
@@ -407,11 +446,30 @@ async function handleLogout() {
 
   .welcome-section {
     align-items: flex-start;
-    padding: 20px;
+    padding: 21px;
+    gap: 15px;
+  }
+
+  .welcome-icon {
+    width: 48px;
+    height: 48px;
+    font-size: 25px;
+  }
+
+  .welcome-section h2 {
+    font-size: 1.3rem;
+  }
+
+  .welcome-section p:last-child {
+    font-size: 0.95rem;
   }
 
   .feature-grid {
     grid-template-columns: 1fr;
+  }
+
+  .feature-card {
+    padding: 22px;
   }
 
   .feature-card p {
@@ -419,48 +477,17 @@ async function handleLogout() {
   }
 
   .account-card {
-    padding: 5px 16px;
+    padding: 5px 17px;
   }
 
   .account-row {
     align-items: flex-start;
     flex-direction: column;
-    gap: 7px;
+    gap: 8px;
   }
 
   .account-row strong {
     text-align: left;
   }
-}
-
-.message-link {
-  display: inline-block;
-  margin-top: 12px;
-  padding: 9px 16px;
-  border-radius: 7px;
-  background: #7489a0;
-  color: white;
-  text-decoration: none;
-  font-size: 13px;
-  transition: background 0.2s ease;
-}
-
-.message-link:hover {
-  background: #526b88;
-}
-.feature-link {
-  display: inline-block;
-  margin-top: 14px;
-  padding: 9px 16px;
-  border-radius: 7px;
-  background: #7489a0;
-  color: white;
-  text-decoration: none;
-  font-size: 13px;
-  transition: background 0.2s ease;
-}
-
-.feature-link:hover {
-  background: #526b88;
 }
 </style>
