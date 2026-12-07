@@ -1,5 +1,11 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
+import {
+    ref,
+    computed,
+    onMounted,
+    onBeforeUnmount,
+    watch,
+} from 'vue'
 import { useNurseDashboard } from '~/composables/useNurseDashboard'
 
 definePageMeta({
@@ -18,15 +24,20 @@ const {
     loadDashboard,
     isLoading: patientsLoading,
 } = useNurseDashboard()
-
 const {
     messages,
     loading,
     error,
-    loadMessages,
+    listenToMessages,
     sendMessage,
     markMessageAsRead,
 } = useMessages()
+
+// 儲存目前的即時監聽
+let stopListening: (() => void) | null = null
+
+// 避免同一則未讀訊息重複執行已讀更新
+const processingReadIds = new Set<string>()
 
 const selectedPatientId = ref('')
 const messageText = ref('')
@@ -57,50 +68,58 @@ function formatTime(value: any) {
         hour12: false,
     })
 }
+function startMessageListener(patientId: string) {
+    // 停止上一位病人的監聽
+    if (stopListening) {
+        stopListening()
+        stopListening = null
+    }
 
-async function refreshMessages() {
-    if (!selectedPatientId.value) return
+    const nurseId = $auth.currentUser?.uid
+
+    if (!nurseId || !patientId) return
 
     pageError.value = ''
 
-    try {
-        const nurseId = $auth.currentUser?.uid
-
-        if (!nurseId) {
-            throw new Error('找不到目前登入的護理師帳號')
-        }
-
-        // 同時傳入病人 UID 和護理師 UID
-        await loadMessages(
-            selectedPatientId.value,
-            nurseId
-        )
-
-        // 將病人傳來、尚未讀取的訊息標記為已讀
-        const unread = messages.value.filter(
-            item =>
-                item.senderRole === 'patient' &&
-                item.isRead === false
-        )
-
-        for (const item of unread) {
-            await markMessageAsRead(item.id)
-        }
-
-    } catch (err) {
-        pageError.value = err instanceof Error
-            ? err.message
-            : '讀取訊息失敗'
-    }
+    // 開始即時監聽目前病人的訊息
+    stopListening = listenToMessages(patientId, nurseId)
 }
-watch(selectedPatientId, async (newId) => {
+// 收到病人新訊息時，自動標記為已讀
+watch(messages, async (newMessages) => {
+    const unreadMessages = newMessages.filter(
+        item =>
+            item.senderRole === 'patient' &&
+            item.isRead === false &&
+            !processingReadIds.has(item.id)
+    )
+
+    for (const item of unreadMessages) {
+        processingReadIds.add(item.id)
+
+        try {
+            await markMessageAsRead(item.id)
+        } catch (err) {
+            processingReadIds.delete(item.id)
+
+            console.error('更新訊息已讀狀態失敗：', err)
+        }
+    }
+})
+watch(selectedPatientId, (newId) => {
     // 如果護理師切換到其他病人，就取消原本的回報關聯
     if (newId !== linkedPatientId.value) {
         linkedReportId.value = ''
     }
 
     if (newId) {
-        await refreshMessages()
+        startMessageListener(newId)
+    } else {
+        if (stopListening) {
+            stopListening()
+            stopListening = null
+        }
+
+        messages.value = []
     }
 })
 
@@ -131,7 +150,6 @@ async function handleSend() {
         })
 
         messageText.value = ''
-        await refreshMessages()
     } catch (err) {
         pageError.value = err instanceof Error
             ? err.message
@@ -186,6 +204,14 @@ onMounted(async () => {
             : '病人資料載入失敗'
     }
 })
+// 離開訊息頁面時，停止 Firestore 即時監聽
+onBeforeUnmount(() => {
+    if (stopListening) {
+        stopListening()
+        stopListening = null
+    }
+})
+
 </script>
 
 <template>
@@ -238,9 +264,6 @@ onMounted(async () => {
                         <h2>{{ selectedPatient.displayName }}</h2>
                     </div>
 
-                    <button class="refresh-button" :disabled="loading" @click="refreshMessages">
-                        {{ loading ? '載入中...' : '重新整理' }}
-                    </button>
                 </header>
 
                 <div v-if="linkedReportId && selectedPatientId === linkedPatientId" class="report-context">

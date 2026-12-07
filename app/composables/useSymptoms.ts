@@ -94,7 +94,11 @@ export interface SymptomReport {
 }
 
 export type RiskLevel = 'red' | 'yellow' | 'green'
-export type ReportStatus = 'unread' | 'read' | 'replied'
+export type ReportStatus =
+  | 'unread'
+  | 'read'
+  | 'replied'
+  | 'processed'
 
 export interface SymptomReportRecord extends Omit<SymptomReport, 'clinicalObservations'> {
   id: string
@@ -128,11 +132,17 @@ function isBoolean(value: unknown): value is boolean {
 function buildClinicalSummary(
   observation: ClinicalObservation | undefined,
   existingNotes: string,
-  additional?: Pick<AdditionalSymptoms, 'vomitingCount' | 'diarrheaCount'>,
+  additional?: Pick<
+    AdditionalSymptoms,
+    'vomitingCount' | 'diarrheaCount' | 'bruising'
+  >,
 ): string {
   if (!observation) return existingNotes.trim()
 
   const items: string[] = []
+  if (additional?.bruising) {
+    items.push('不明原因瘀青或紫斑：有')
+  }
 
   if (observation.hasVomiting) {
     items.push(`嘔吐：${additional?.vomitingCount ?? 0} 次`)
@@ -187,6 +197,9 @@ function buildClinicalSummary(
   }
 
   const priorityItems: string[] = []
+  if (additional?.bruising) {
+    priorityItems.push('不明原因瘀青或紫斑（出血傾向）')
+  }
   if (observation.unintentionalWeightLoss) priorityItems.push('非預期體重下降')
   if (observation.chestPain) priorityItems.push('胸痛')
   if (observation.cough || observation.soreThroat || observation.painfulUrination || observation.catheterSiteRedness || observation.skinRash) priorityItems.push('感染相關症狀')
@@ -219,12 +232,18 @@ export function useSymptoms() {
    * 必須同步調整 Firestore Rules 與護理端風險邏輯，不能只改前端。
    */
   function calculateRisk(report: SymptomReport): RiskLevel {
-    if (report.temperature >= 38 || report.bleeding) {
+    const extra = report.additionalSymptoms
+
+    // 紅色：體溫達 38°C 或以上，或有出血傾向
+    if (
+      report.temperature >= 38 ||
+      report.bleeding ||
+      extra.bruising
+    ) {
       return 'red'
     }
 
-    const extra = report.additionalSymptoms
-
+    // 黃色：主要症狀、其他已納入結構化資料的警示條件
     if (
       report.pain >= 4 ||
       report.fatigue >= 4 ||
@@ -236,7 +255,6 @@ export function useSymptoms() {
       extra.chills ||
       extra.shortnessOfBreath ||
       extra.urineReduced ||
-      extra.bruising ||
       extra.foodIntake === 'none'
     ) {
       return 'yellow'
@@ -384,50 +402,73 @@ export function useSymptoms() {
     isSubmitting.value = true
 
     try {
-      validateReport(report)
+      // 不明原因瘀青也併入既有出血欄位，
+      // 確保風險計算與 Firestore 儲存使用相同結果。
+      const reportToSave: SymptomReport = {
+        ...report,
+        bleeding: report.bleeding || report.additionalSymptoms.bruising,
+      }
+
+      validateReport(reportToSave)
 
       const user = await loadProfile()
+
       if (!$auth.currentUser || !user || user.role !== 'patient') {
         throw new Error('請先使用病人帳號登入。')
       }
 
-      const riskLevel = calculateRisk(report)
+      const riskLevel = calculateRisk(reportToSave)
+
       const storedNotes = buildClinicalSummary(
-        report.clinicalObservations,
-        report.additionalSymptoms.notes,
-        report.additionalSymptoms,
+        reportToSave.clinicalObservations,
+        reportToSave.additionalSymptoms.notes,
+        reportToSave.additionalSymptoms,
       )
 
-      // 僅寫入目前 Firestore Rules 允許的欄位，避免新增欄位造成權限拒絕。
+      // 沿用原本 Firestore 欄位，不新增 clinicalObservations 欄位。
       const reportData = {
         patientId: user.uid,
         patientName: user.displayName,
-        pain: report.pain,
-        fatigue: report.fatigue,
-        nausea: report.nausea,
-        numbness: report.numbness,
-        temperature: report.temperature,
-        bleeding: report.bleeding,
-        details: report.details,
-        symptomDetails: report.symptomDetails ?? {
+
+        pain: reportToSave.pain,
+        fatigue: reportToSave.fatigue,
+        nausea: reportToSave.nausea,
+        numbness: reportToSave.numbness,
+
+        temperature: reportToSave.temperature,
+        bleeding: reportToSave.bleeding,
+
+        details: reportToSave.details,
+
+        symptomDetails: reportToSave.symptomDetails ?? {
           pain: [],
           fatigue: [],
           nausea: [],
           numbness: [],
         },
+
         additionalSymptoms: {
-          ...report.additionalSymptoms,
+          ...reportToSave.additionalSymptoms,
           notes: storedNotes,
         },
+
         riskLevel,
         status: 'unread',
         createdAt: serverTimestamp(),
       }
 
-      const docRef = await addDoc(collection($db, 'symptomReports'), reportData)
+      const docRef = await addDoc(
+        collection($db, 'symptomReports'),
+        reportData,
+      )
+
       await loadMyReports()
 
-      return { id: docRef.id, riskLevel }
+      return {
+        id: docRef.id,
+        riskLevel,
+      }
+
     } finally {
       isSubmitting.value = false
     }

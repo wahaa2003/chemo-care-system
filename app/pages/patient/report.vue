@@ -132,31 +132,107 @@ const symptomEntries = ref<Record<SymptomKey, SymptomDetailEntry[]>>({
   nausea: [],
   numbness: [],
 })
-
 const errorMessage = ref('')
 const successMessage = ref('')
 const submitted = ref(false)
 
+// 只有成功送出且護理師端判定為紅燈時，才顯示緊急警報
+const submittedRiskLevel = ref<'red' | 'yellow' | 'green' | null>(null)
+const showCriticalAlert = ref(false)
+
+// 出血證據：一般出血、血便、血尿，以及不明原因瘀青或紫斑
 const hasBleedingEvidence = computed(() => {
-  return bleeding.value || clinicalObservations.value.bloodyStool || clinicalObservations.value.bloodInUrine
+  return (
+    bleeding.value ||
+    clinicalObservations.value.bloodyStool ||
+    clinicalObservations.value.bloodInUrine ||
+    additionalSymptoms.value.bruising
+  )
 })
 
-const hasCriticalWarning = computed(() => temperature.value >= 38 || hasBleedingEvidence.value)
+// 紅色緊急警示：體溫達 38°C 或以上，或有出血傾向
+const hasCriticalWarning = computed(() => {
+  return temperature.value >= 38 || hasBleedingEvidence.value
+})
 
+// 呼吸困難或胸痛：另外顯示緊急警示
 const hasBreathingWarning = computed(() => {
-  return additionalSymptoms.value.shortnessOfBreath || clinicalObservations.value.chestPain
+  return (
+    additionalSymptoms.value.shortnessOfBreath ||
+    clinicalObservations.value.chestPain
+  )
 })
 
+// 感染相關症狀
 const hasInfectionWarning = computed(() => {
-  return temperature.value >= 38 || additionalSymptoms.value.chills ||
-    clinicalObservations.value.cough || clinicalObservations.value.soreThroat ||
-    clinicalObservations.value.painfulUrination || clinicalObservations.value.catheterSiteRedness ||
+  return (
+    temperature.value >= 38 ||
+    additionalSymptoms.value.chills ||
+    additionalSymptoms.value.mouthSores ||
+    clinicalObservations.value.cough ||
+    clinicalObservations.value.soreThroat ||
+    clinicalObservations.value.painfulUrination ||
+    clinicalObservations.value.catheterSiteRedness ||
     clinicalObservations.value.skinRash
+  )
 })
 
+// 脫水相關症狀
 const hasDehydrationWarning = computed(() => {
-  return additionalSymptoms.value.urineReduced || clinicalObservations.value.darkUrine ||
-    clinicalObservations.value.dizziness || clinicalObservations.value.dryMouth
+  return (
+    additionalSymptoms.value.urineReduced ||
+    additionalSymptoms.value.vomitingCount >= 3 ||
+    additionalSymptoms.value.diarrheaCount >= 3 ||
+    clinicalObservations.value.darkUrine ||
+    clinicalObservations.value.dizziness ||
+    clinicalObservations.value.dryMouth
+  )
+})
+
+// 嚴重腹痛：腹痛程度達 7/10
+const hasSevereAbdominalWarning = computed(() => {
+  return (
+    clinicalObservations.value.abdominalPain &&
+    clinicalObservations.value.abdominalPainSeverity >= 7
+  )
+})
+
+// 營養攝取或體重變化
+const hasNutritionWarning = computed(() => {
+  return (
+    additionalSymptoms.value.appetite === 'poor' ||
+    additionalSymptoms.value.foodIntake === 'little' ||
+    additionalSymptoms.value.foodIntake === 'none' ||
+    clinicalObservations.value.unintentionalWeightLoss
+  )
+})
+
+// 止吐藥使用後仍未改善
+const hasTreatmentFailureWarning = computed(() => {
+  return (
+    clinicalObservations.value.antiemeticTaken &&
+    clinicalObservations.value.antiemeticEffect === 'notHelped'
+  )
+})
+
+// 日常活動能力明顯下降
+const hasActivityDeclineWarning = computed(() => {
+  return (
+    clinicalObservations.value.dailyActivityImpact === 'needsHelp' ||
+    clinicalObservations.value.dailyActivityImpact === 'bedbound'
+  )
+})
+
+// 一般需要進一步關注的症狀
+const hasClinicalAttentionWarning = computed(() => {
+  return (
+    hasInfectionWarning.value ||
+    hasDehydrationWarning.value ||
+    hasSevereAbdominalWarning.value ||
+    hasNutritionWarning.value ||
+    hasTreatmentFailureWarning.value ||
+    hasActivityDeclineWarning.value
+  )
 })
 
 function createEmptyEntry(): SymptomDetailEntry {
@@ -328,17 +404,27 @@ async function submitForm() {
       additionalSymptoms: { ...additionalSymptoms.value },
       clinicalObservations: { ...clinicalObservations.value },
     })
-
+    // 儲存成功後，才取得護理師端相同的風險判斷結果
     submitted.value = true
+    submittedRiskLevel.value = result.riskLevel
 
+    // 只有紅燈才跳出全螢幕緊急警報
+    showCriticalAlert.value = result.riskLevel === 'red'
     if (result.riskLevel === 'red') {
-      successMessage.value = '辛苦了，您的回報已送出。您填寫的體溫或出血狀況需要立即注意，請依照治療團隊提供的指示立即聯絡醫療團隊或就醫。請勿等待 App 或護理師訊息回覆。'
+      successMessage.value =
+        '您的健康回報已成功送出，但您填寫的發燒或出血傾向需要立即處理。請立即聯絡治療團隊，並依照個人緊急照護指示就醫。若無法聯絡治療團隊，請前往急診。請勿等待 App 或護理師訊息回覆。'
+
     } else if (hasBreathingWarning.value) {
-      successMessage.value = '您的回報已送出。呼吸困難或胸痛可能是緊急警訊，請立即尋求緊急醫療協助，不要等待 App 回覆。'
-    } else if (result.riskLevel === 'yellow' || hasInfectionWarning.value || hasDehydrationWarning.value || clinicalObservations.value.unintentionalWeightLoss) {
-      successMessage.value = '辛苦了，您的健康紀錄已送出，照護團隊可以查看您提供的資訊。若症狀持續、加劇或符合治療團隊交代的警示條件，請主動聯絡醫療團隊，不要只等待 App 回覆。'
+      successMessage.value =
+        '您的健康回報已送出。您回報的呼吸困難或胸痛屬於緊急警訊，請立即尋求緊急醫療協助，不要等待 App 或護理師回覆。'
+
+    } else if (result.riskLevel === 'yellow' || hasClinicalAttentionWarning.value) {
+      successMessage.value =
+        '辛苦了，您的健康紀錄已成功送出。照護團隊可以查看您提供的症狀、飲食及身體變化資料。請持續留意不適情形，並依照治療團隊指示適時聯絡。'
+
     } else {
-      successMessage.value = '辛苦了，今天的健康回報已完成。謝謝您花時間照顧自己，請依照醫療團隊的建議休息、飲食與補充水分。'
+      successMessage.value =
+        '辛苦了，今天的健康回報已完成。謝謝您花時間照顧自己，請繼續依照醫療團隊的建議休息、飲食與補充水分。'
     }
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '提交失敗，請稍後再試。'
@@ -351,6 +437,7 @@ function goHome() {
 </script>
 
 <template>
+
   <main class="report-page">
     <header class="page-header">
       <div>
@@ -360,7 +447,6 @@ function goHome() {
       </div>
       <NuxtLink to="/patient" class="back-link">返回首頁</NuxtLink>
     </header>
-
     <section v-if="!submitted" class="report-container">
       <div class="welcome-card">
         <div class="welcome-icon">♡</div>
@@ -382,7 +468,8 @@ function goHome() {
         <div class="safety-card">
           <label for="temperature" class="field-label">今天測量的體溫</label>
           <div class="temperature-input">
-            <input id="temperature" v-model.number="temperature" type="number" min="30" max="45" step="0.1" inputmode="decimal" />
+            <input id="temperature" v-model.number="temperature" type="number" min="30" max="45" step="0.1"
+              inputmode="decimal" />
             <span>°C</span>
           </div>
           <p class="hint">請使用體溫計測量並填入數值。若治療團隊提供不同的發燒門檻，請遵照個人指示。</p>
@@ -393,26 +480,41 @@ function goHome() {
           </label>
 
           <div class="quick-symptom-grid">
-            <label class="check-row"><input v-model="additionalSymptoms.chills" type="checkbox" /><span>畏寒或發抖</span></label>
-            <label class="check-row"><input v-model="clinicalObservations.cough" type="checkbox" /><span>咳嗽</span></label>
-            <label class="check-row"><input v-model="clinicalObservations.soreThroat" type="checkbox" /><span>喉嚨痛</span></label>
-            <label class="check-row"><input v-model="clinicalObservations.painfulUrination" type="checkbox" /><span>排尿疼痛</span></label>
-            <label class="check-row"><input v-model="clinicalObservations.catheterSiteRedness" type="checkbox" /><span>導管或注射部位紅腫</span></label>
-            <label class="check-row"><input v-model="clinicalObservations.skinRash" type="checkbox" /><span>新出現皮膚紅疹</span></label>
-            <label class="check-row"><input v-model="additionalSymptoms.bruising" type="checkbox" /><span>不明原因瘀青或紫斑</span></label>
+            <label class="check-row"><input v-model="additionalSymptoms.chills"
+                type="checkbox" /><span>畏寒或發抖</span></label>
+            <label class="check-row"><input v-model="clinicalObservations.cough"
+                type="checkbox" /><span>咳嗽</span></label>
+            <label class="check-row"><input v-model="clinicalObservations.soreThroat"
+                type="checkbox" /><span>喉嚨痛</span></label>
+            <label class="check-row"><input v-model="clinicalObservations.painfulUrination"
+                type="checkbox" /><span>排尿疼痛</span></label>
+            <label class="check-row"><input v-model="clinicalObservations.catheterSiteRedness"
+                type="checkbox" /><span>導管或注射部位紅腫</span></label>
+            <label class="check-row"><input v-model="clinicalObservations.skinRash"
+                type="checkbox" /><span>新出現皮膚紅疹</span></label>
+            <label class="check-row"><input v-model="additionalSymptoms.bruising"
+                type="checkbox" /><span>不明原因瘀青或紫斑</span></label>
           </div>
         </div>
 
-        <div v-if="hasCriticalWarning" class="warning-card critical-warning" role="alert">
-          <strong>⚠️ 重要安全警示：請立即聯絡治療團隊</strong>
-          <p v-if="temperature >= 38">您填寫的體溫已達 38°C 或以上。化療期間發燒可能代表感染，請依照治療團隊的緊急聯絡指示立即聯絡醫療團隊或就醫。</p>
-          <p v-if="hasBleedingEvidence">您回報有出血、血便或血尿。請立即聯絡治療團隊，並依其指示接受評估。</p>
-          <p>請勿等待 App 通知或護理師訊息回覆；若大量出血、昏厥或情況危急，請立即尋求緊急醫療協助。</p>
-        </div>
 
-        <div v-if="hasBreathingWarning" class="warning-card critical-warning" role="alert">
-          <strong>⚠️ 呼吸或胸部警訊</strong>
-          <p>您回報有呼吸困難或胸痛。請立即尋求緊急醫療協助，不要等待系統或護理師回覆。</p>
+        <div v-if="hasBreathingWarning" class="warning-card critical-warning" role="alert" aria-live="assertive">
+          <strong>⛔ 緊急症狀警示：呼吸或胸部異常</strong>
+
+          <p v-if="additionalSymptoms.shortnessOfBreath">
+            您回報有呼吸困難或喘不過氣的情形。
+            請立即尋求緊急醫療協助。
+          </p>
+
+          <p v-if="clinicalObservations.chestPain">
+            您回報有胸痛或胸口壓迫感。
+            請立即尋求緊急醫療協助。
+          </p>
+
+          <p>
+            請勿等待 App 或護理師訊息回覆。
+            若症狀嚴重或正在惡化，請立即前往急診或尋求緊急救援。
+          </p>
         </div>
 
         <div v-if="hasInfectionWarning && !hasCriticalWarning" class="warning-card attention-warning" role="alert">
@@ -438,16 +540,9 @@ function goHome() {
           <p class="symptom-description">{{ symptomConfigs[type].question }}</p>
 
           <div class="score-list" role="group" :aria-label="`${symptomConfigs[type].title}程度`">
-            <button
-              v-for="option in scoreOptions"
-              :key="option.value"
-              type="button"
-              class="score-button"
-              :class="{ active: scores[type] === option.value }"
-              :aria-pressed="scores[type] === option.value"
-              :aria-label="`${option.value}分，${option.label}`"
-              @click="setScore(type, option.value)"
-            >
+            <button v-for="option in scoreOptions" :key="option.value" type="button" class="score-button"
+              :class="{ active: scores[type] === option.value }" :aria-pressed="scores[type] === option.value"
+              :aria-label="`${option.value}分，${option.label}`" @click="setScore(type, option.value)">
               <span class="score-emoji">{{ option.emoji }}</span>
               <strong>{{ option.value }}</strong>
               <small>{{ option.label }}</small>
@@ -473,22 +568,18 @@ function goHome() {
               <div v-for="category in symptomConfigs[type].categories" :key="category.key" class="option-group">
                 <p class="option-title">{{ category.title }}</p>
                 <div class="option-list">
-                  <button
-                    v-for="option in category.options"
-                    :key="option"
-                    type="button"
-                    class="option-button"
+                  <button v-for="option in category.options" :key="option" type="button" class="option-button"
                     :class="{ selected: isSelected(type, index, category.key, option) }"
                     :aria-pressed="isSelected(type, index, category.key, option)"
-                    @click="toggleOption(type, index, category.key, option)"
-                  >
+                    @click="toggleOption(type, index, category.key, option)">
                     {{ isSelected(type, index, category.key, option) ? '✓ ' : '' }}{{ option }}
                   </button>
                 </div>
               </div>
 
               <label class="field-label">其他補充（選填）</label>
-              <textarea v-model="entry.otherDescription" class="small-textarea" maxlength="200" placeholder="沒有符合的選項再簡單補充即可。" />
+              <textarea v-model="entry.otherDescription" class="small-textarea" maxlength="200"
+                placeholder="沒有符合的選項再簡單補充即可。" />
             </div>
 
             <button type="button" class="add-entry-button" @click="addEntry(type)">＋ 新增補充描述</button>
@@ -513,17 +604,23 @@ function goHome() {
         <div class="symptom-card">
           <h3>腸胃與排便</h3>
           <div class="quick-symptom-grid">
-            <label class="check-row"><input v-model="clinicalObservations.hasVomiting" type="checkbox" @change="handleVomitingToggle" /><span>今天有嘔吐</span></label>
-            <label class="check-row"><input v-model="clinicalObservations.hasDiarrhea" type="checkbox" @change="handleDiarrheaToggle" /><span>今天有腹瀉</span></label>
-            <label class="check-row"><input v-model="additionalSymptoms.constipation" type="checkbox" /><span>今天有便祕或排便困難</span></label>
-            <label class="check-row"><input v-model="clinicalObservations.abdominalPain" type="checkbox" /><span>今天有腹痛或腹部絞痛</span></label>
+            <label class="check-row"><input v-model="clinicalObservations.hasVomiting" type="checkbox"
+                @change="handleVomitingToggle" /><span>今天有嘔吐</span></label>
+            <label class="check-row"><input v-model="clinicalObservations.hasDiarrhea" type="checkbox"
+                @change="handleDiarrheaToggle" /><span>今天有腹瀉</span></label>
+            <label class="check-row"><input v-model="additionalSymptoms.constipation"
+                type="checkbox" /><span>今天有便祕或排便困難</span></label>
+            <label class="check-row"><input v-model="clinicalObservations.abdominalPain"
+                type="checkbox" /><span>今天有腹痛或腹部絞痛</span></label>
           </div>
 
           <div v-if="clinicalObservations.hasVomiting || scores.nausea >= 3" class="conditional-detail">
             <h4>嘔吐追蹤</h4>
             <label class="field-label">今天嘔吐幾次？</label>
-            <input v-model.number="additionalSymptoms.vomitingCount" class="number-input" type="number" min="0" max="20" inputmode="numeric" />
-            <label class="check-row"><input v-model="clinicalObservations.antiemeticTaken" type="checkbox" @change="handleAntiemeticToggle" /><span>今天有使用醫師開立的止吐藥</span></label>
+            <input v-model.number="additionalSymptoms.vomitingCount" class="number-input" type="number" min="0" max="20"
+              inputmode="numeric" />
+            <label class="check-row"><input v-model="clinicalObservations.antiemeticTaken" type="checkbox"
+                @change="handleAntiemeticToggle" /><span>今天有使用醫師開立的止吐藥</span></label>
             <div v-if="clinicalObservations.antiemeticTaken">
               <label class="field-label">使用後的感覺</label>
               <select v-model="clinicalObservations.antiemeticEffect" class="select-input">
@@ -537,7 +634,8 @@ function goHome() {
           <div v-if="clinicalObservations.hasDiarrhea" class="conditional-detail">
             <h4>腹瀉追蹤</h4>
             <label class="field-label">今天腹瀉幾次？</label>
-            <input v-model.number="additionalSymptoms.diarrheaCount" class="number-input" type="number" min="0" max="20" inputmode="numeric" />
+            <input v-model.number="additionalSymptoms.diarrheaCount" class="number-input" type="number" min="0" max="20"
+              inputmode="numeric" />
             <label class="field-label">糞便狀態</label>
             <select v-model="clinicalObservations.stoolConsistency" class="select-input">
               <option value="soft">偏軟</option>
@@ -545,23 +643,29 @@ function goHome() {
               <option value="hard">偏硬</option>
               <option value="normal">其他／不確定</option>
             </select>
-            <label class="check-row"><input v-model="clinicalObservations.bloodyStool" type="checkbox" /><span>糞便中有血或黏液</span></label>
+            <label class="check-row"><input v-model="clinicalObservations.bloodyStool"
+                type="checkbox" /><span>糞便中有血或黏液</span></label>
           </div>
 
           <div v-if="clinicalObservations.abdominalPain" class="conditional-detail">
             <h4>腹痛程度</h4>
             <label class="field-label">腹痛程度（0～10）</label>
-            <input v-model.number="clinicalObservations.abdominalPainSeverity" class="number-input" type="number" min="0" max="10" />
+            <input v-model.number="clinicalObservations.abdominalPainSeverity" class="number-input" type="number"
+              min="0" max="10" />
           </div>
         </div>
 
         <div class="symptom-card">
           <h3>口腔、飲食與水分</h3>
           <div class="quick-symptom-grid">
-            <label class="check-row"><input v-model="additionalSymptoms.mouthSores" type="checkbox" @change="handleMouthSoresToggle" /><span>口腔破皮、潰瘍或疼痛</span></label>
-            <label class="check-row"><input v-model="additionalSymptoms.swallowingDifficulty" type="checkbox" /><span>吞嚥困難或吞嚥疼痛</span></label>
-            <label class="check-row"><input v-model="clinicalObservations.dryMouth" type="checkbox" /><span>口乾</span></label>
-            <label class="check-row"><input v-model="clinicalObservations.tasteChange" type="checkbox" /><span>味覺或食物味道改變</span></label>
+            <label class="check-row"><input v-model="additionalSymptoms.mouthSores" type="checkbox"
+                @change="handleMouthSoresToggle" /><span>口腔破皮、潰瘍或疼痛</span></label>
+            <label class="check-row"><input v-model="additionalSymptoms.swallowingDifficulty"
+                type="checkbox" /><span>吞嚥困難或吞嚥疼痛</span></label>
+            <label class="check-row"><input v-model="clinicalObservations.dryMouth"
+                type="checkbox" /><span>口乾</span></label>
+            <label class="check-row"><input v-model="clinicalObservations.tasteChange"
+                type="checkbox" /><span>味覺或食物味道改變</span></label>
           </div>
 
           <div class="conditional-detail">
@@ -582,7 +686,8 @@ function goHome() {
             </select>
 
             <label class="field-label">今天飲水量（毫升）</label>
-            <input v-model.number="additionalSymptoms.fluidIntakeMl" class="number-input" type="number" min="0" max="10000" step="50" />
+            <input v-model.number="additionalSymptoms.fluidIntakeMl" class="number-input" type="number" min="0"
+              max="10000" step="50" />
             <p class="hint">請填寫估計值；若治療團隊限制飲水量，請遵照個人指示，不要為了達到表單數字而勉強喝水。</p>
           </div>
         </div>
@@ -590,12 +695,18 @@ function goHome() {
         <div class="symptom-card">
           <h3>尿量、脫水與其他警訊</h3>
           <div class="quick-symptom-grid">
-            <label class="check-row"><input v-model="additionalSymptoms.urineReduced" type="checkbox" /><span>尿量比平常明顯減少</span></label>
-            <label class="check-row"><input v-model="clinicalObservations.darkUrine" type="checkbox" /><span>尿液顏色明顯變深</span></label>
-            <label class="check-row"><input v-model="clinicalObservations.dizziness" type="checkbox" /><span>站起來時頭暈或快昏倒</span></label>
-            <label class="check-row"><input v-model="clinicalObservations.bloodInUrine" type="checkbox" /><span>尿液有血色或血尿</span></label>
-            <label class="check-row"><input v-model="clinicalObservations.chestPain" type="checkbox" /><span>胸痛或胸口壓迫感</span></label>
-            <label class="check-row"><input v-model="additionalSymptoms.shortnessOfBreath" type="checkbox" /><span>呼吸困難或喘不過氣</span></label>
+            <label class="check-row"><input v-model="additionalSymptoms.urineReduced"
+                type="checkbox" /><span>尿量比平常明顯減少</span></label>
+            <label class="check-row"><input v-model="clinicalObservations.darkUrine"
+                type="checkbox" /><span>尿液顏色明顯變深</span></label>
+            <label class="check-row"><input v-model="clinicalObservations.dizziness"
+                type="checkbox" /><span>站起來時頭暈或快昏倒</span></label>
+            <label class="check-row"><input v-model="clinicalObservations.bloodInUrine"
+                type="checkbox" /><span>尿液有血色或血尿</span></label>
+            <label class="check-row"><input v-model="clinicalObservations.chestPain"
+                type="checkbox" /><span>胸痛或胸口壓迫感</span></label>
+            <label class="check-row"><input v-model="additionalSymptoms.shortnessOfBreath"
+                type="checkbox" /><span>呼吸困難或喘不過氣</span></label>
           </div>
           <div v-if="hasDehydrationWarning" class="inline-warning">
             您勾選了可能與脫水相關的症狀。若無法喝水、持續嘔吐腹瀉、明顯頭暈或快昏倒，請立即聯絡醫療團隊或尋求緊急評估。
@@ -605,8 +716,10 @@ function goHome() {
         <div class="symptom-card">
           <h3>體重與日常活動</h3>
           <label class="field-label">今天體重（公斤，選填）</label>
-          <input v-model.number="clinicalObservations.weightKg" class="number-input" type="number" min="1" max="500" step="0.1" placeholder="例如 55.5" />
-          <label class="check-row"><input v-model="clinicalObservations.unintentionalWeightLoss" type="checkbox" /><span>最近有非預期的體重下降</span></label>
+          <input v-model.number="clinicalObservations.weightKg" class="number-input" type="number" min="1" max="500"
+            step="0.1" placeholder="例如 55.5" />
+          <label class="check-row"><input v-model="clinicalObservations.unintentionalWeightLoss"
+              type="checkbox" /><span>最近有非預期的體重下降</span></label>
           <label class="field-label">今天的日常活動情況</label>
           <select v-model="clinicalObservations.dailyActivityImpact" class="select-input">
             <option value="normal">大致和平常一樣</option>
@@ -620,13 +733,49 @@ function goHome() {
         <div class="symptom-card">
           <h3>其他想告訴護理師的事</h3>
           <label class="field-label" for="additionalNotes">其他補充（選填）</label>
-          <textarea id="additionalNotes" v-model="clinicalObservations.notes" class="notes-input" maxlength="500" placeholder="例如：症狀開始的時間、藥物使用後的變化，或其他想讓護理師知道的事情。" />
+          <textarea id="additionalNotes" v-model="clinicalObservations.notes" class="notes-input" maxlength="500"
+            placeholder="例如：症狀開始的時間、藥物使用後的變化，或其他想讓護理師知道的事情。" />
           <p class="hint">最多 500 個字。沒有其他事項可以留白。</p>
         </div>
 
-        <div v-if="hasDehydrationWarning || hasInfectionWarning || clinicalObservations.unintentionalWeightLoss" class="warning-card attention-warning">
-          <strong>請留意並適時聯絡照護團隊</strong>
-          <p>您回報了感染、脫水或體重變化相關資訊。請依照個人治療指示聯絡照護團隊；若症狀突然惡化或感到非常不舒服，請立即尋求醫療協助。</p>
+        <div v-if="hasClinicalAttentionWarning && !hasCriticalWarning && !hasBreathingWarning"
+          class="warning-card attention-warning" role="alert">
+          <strong>請留意健康變化，適時聯絡照護團隊</strong>
+
+          <p v-if="hasInfectionWarning">
+            您回報了畏寒、咳嗽、喉嚨痛、排尿疼痛、導管部位紅腫、皮膚紅疹或口腔潰瘍等感染相關症狀。
+            請依照治療團隊提供的感染警示指示儘速聯絡。
+          </p>
+
+          <p v-if="hasDehydrationWarning">
+            您回報了尿量減少、反覆嘔吐或腹瀉、尿液顏色變深、頭暈或口乾等情況。
+            請留意水分及排尿變化，必要時儘速聯絡治療團隊。
+          </p>
+
+          <p v-if="hasNutritionWarning">
+            您回報了食慾明顯下降、進食量減少或非預期體重下降。
+            建議讓照護團隊了解近期飲食與體重變化。
+          </p>
+
+          <p v-if="hasSevereAbdominalWarning">
+            您回報腹痛程度達 7 分或以上。
+            請儘速聯絡治療團隊，確認疼痛狀況及是否需要進一步評估。
+          </p>
+
+          <p v-if="hasTreatmentFailureWarning">
+            您回報止吐藥使用後仍未改善。
+            請聯絡治療團隊討論後續處理，不要自行增加藥物劑量。
+          </p>
+
+          <p v-if="hasActivityDeclineWarning">
+            您回報部分日常活動需要他人協助，或大多時間需要臥床。
+            請讓照護團隊了解目前活動能力及生活上的困難。
+          </p>
+
+          <p>
+            若症狀突然惡化、無法維持飲水或進食，或感覺非常不舒服，
+            請立即尋求醫療協助，不要只等待 App 回覆。
+          </p>
         </div>
       </section>
 
@@ -647,6 +796,53 @@ function goHome() {
       <p>{{ successMessage }}</p>
       <button type="button" class="submit-button" @click="goHome">返回病人首頁</button>
     </section>
+    <!-- 只有成功送出且判定紅燈時，才顯示全螢幕警報 -->
+    <div v-if="showCriticalAlert && submittedRiskLevel === 'red'" class="critical-alert-overlay" role="alertdialog"
+      aria-modal="true" aria-labelledby="critical-alert-title">
+      <section class="critical-alert-dialog">
+        <div class="critical-alert-icon">!</div>
+
+        <p class="critical-alert-eyebrow">CHEMO CARE · CRITICAL ALERT</p>
+
+        <h2 id="critical-alert-title">
+          紅色緊急警報
+        </h2>
+
+        <p class="critical-alert-message">
+          您本次健康回報已達到紅色高風險標準。
+          目前回報的體溫或出血情況可能需要立即醫療評估。
+        </p>
+
+        <div class="critical-alert-details">
+          <p>
+            <strong>體溫：</strong>
+            {{ temperature }} °C
+          </p>
+
+          <p>
+            <strong>出血情況：</strong>
+            {{ hasBleedingEvidence ? '有出血傾向' : '未回報出血' }}
+          </p>
+        </div>
+
+        <div class="critical-alert-instruction">
+          <strong>請立即採取行動</strong>
+          <p>
+            請立即聯絡您的治療團隊，並依照個人緊急照護指示就醫。
+            若無法聯絡治療團隊，請前往急診。
+          </p>
+          <p>
+            請勿等待 App 通知或護理師訊息回覆。
+            若有大量或無法停止的出血、昏厥或其他危急情況，
+            請立即尋求緊急醫療協助。
+          </p>
+        </div>
+
+        <button type="button" class="critical-alert-button" @click="showCriticalAlert = false">
+          我已了解，查看回報結果
+        </button>
+      </section>
+    </div>
   </main>
 </template>
 
@@ -658,91 +854,738 @@ function goHome() {
   color: #493d35;
   font-size: 17px;
 }
-.page-header, .report-container, .success-card { max-width: 880px; margin: 0 auto; }
-.page-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; margin-bottom: 28px; }
-.eyebrow, .success-eyebrow { color: #b47d63; font-size: 14px; letter-spacing: 1.8px; font-weight: 700; margin: 0 0 9px; }
-h1 { color: #493d35; font-size: 34px; margin: 8px 0; }
-.subtitle { color: #88776b; font-size: 17px; line-height: 1.8; margin: 0; }
-.back-link { color: #95664f; text-decoration: none; white-space: nowrap; padding: 12px 18px; border: 1px solid #ead9ca; border-radius: 11px; background: #fffdf9; font-size: 16px; }
-.welcome-card { display: flex; align-items: center; gap: 17px; padding: 23px; margin-bottom: 28px; border: 1px solid #eee1d4; border-radius: 16px; background: #fffdf9; box-shadow: 0 5px 18px rgba(119,82,56,.05); }
-.welcome-icon { display: grid; place-items: center; width: 54px; height: 54px; flex-shrink: 0; border-radius: 16px; background: #f8e8df; color: #b97861; font-size: 31px; }
-.welcome-card h2 { margin: 0 0 6px; color: #594439; font-size: 21px; }
-.welcome-card p { margin: 0; color: #88776b; font-size: 16px; line-height: 1.7; }
-.form-section { margin-bottom: 32px; }
-.section-heading { display: flex; align-items: center; gap: 14px; margin-bottom: 17px; }
-.section-number { display: grid; place-items: center; width: 44px; height: 44px; flex-shrink: 0; border-radius: 13px; background: #f4e4d8; color: #a66e55; font-size: 17px; font-weight: 700; }
-.section-heading h2 { margin: 0 0 5px; color: #493d35; font-size: 23px; }
-.section-heading p { margin: 0; color: #8c7b70; font-size: 15px; line-height: 1.7; }
-.safety-card, .symptom-card { display: block; margin-bottom: 14px; padding: 22px; border: 1px solid #eee1d4; border-radius: 15px; background: #fffdf9; box-shadow: 0 4px 14px rgba(119,82,56,.035); }
-.field-label { display: block; margin: 13px 0 8px; color: #59483e; font-size: 16px; font-weight: 700; }
-.temperature-input { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
-.temperature-input input { width: 190px; padding: 13px 14px; border: 1px solid #e7d5c6; border-radius: 10px; background: #fffaf5; color: #493d35; font: inherit; font-size: 19px; }
-.temperature-input span { color: #95664f; font-weight: 700; font-size: 18px; }
-.hint { color: #8d7c70; font-size: 14px; line-height: 1.8; margin: 9px 0 0; }
-.check-row { display: flex; align-items: center; gap: 11px; margin: 10px 0; color: #665448; font-size: 16px; line-height: 1.65; cursor: pointer; }
-.check-row input { width: 21px; height: 21px; flex-shrink: 0; accent-color: #b97861; }
-.important-check { margin: 20px 0 12px; padding: 14px; border-radius: 11px; background: #fff4ed; color: #83543f; font-weight: 700; }
-.quick-symptom-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 22px; row-gap: 4px; margin-top: 12px; }
-.symptom-title { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.symptom-title strong { color: #594439; font-size: 19px; }
-.score-value { color: #a66e55; font-size: 19px; font-weight: 800; }
-.symptom-description { margin: 8px 0 17px; color: #88776b; font-size: 15px; line-height: 1.7; }
-.score-list { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 9px; }
-.score-button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 88px; padding: 8px 3px; border: 1px solid #ead9ca; border-radius: 12px; background: #fffaf5; color: #806b5d; cursor: pointer; transition: .15s ease; }
-.score-button .score-emoji { font-size: 25px; line-height: 1.2; }
-.score-button strong { font-size: 17px; }
-.score-button small { color: #927f72; font-size: 11px; }
-.score-button.active { border: 2px solid #bd8068; background: #f7e5da; color: #8f5845; }
-.score-button.active small { color: #8f5845; }
-.detail-box { margin-top: 19px; padding: 17px; border-radius: 12px; background: #fbf1e8; }
-.detail-heading strong { color: #8f604b; font-size: 16px; }
-.detail-heading p, .empty-entry-hint { margin: 5px 0 13px; color: #8b786b; font-size: 14px; line-height: 1.7; }
-.entry-card { margin: 12px 0; padding: 16px; border: 1px solid #efdfd1; border-radius: 12px; background: #fffdf9; }
-.entry-title { display: flex; justify-content: space-between; align-items: center; margin-bottom: 13px; }
-.entry-title strong { color: #a66e55; }
-.delete-entry { padding: 7px 11px; border: 0; border-radius: 8px; background: #fff0e9; color: #a34836; font-size: 14px; cursor: pointer; }
-.option-group { margin-bottom: 16px; }
-.option-title { margin: 0 0 9px; color: #59483e; font-size: 15px; font-weight: 700; }
-.option-list { display: flex; flex-wrap: wrap; gap: 8px; }
-.option-button { min-height: 42px; padding: 9px 13px; border: 1px solid #ead9ca; border-radius: 9px; background: #fffaf5; color: #725e51; font-size: 14px; cursor: pointer; }
-.option-button.selected { border-color: #c78e76; background: #f5e1d6; color: #8f5845; font-weight: 700; }
-.small-textarea, .notes-input, .select-input, .number-input { width: 100%; box-sizing: border-box; padding: 13px 14px; border: 1px solid #e7d5c6; border-radius: 10px; background: #fffdf9; color: #493d35; font: inherit; font-size: 16px; }
-.small-textarea { min-height: 75px; resize: vertical; }
-.notes-input { min-height: 110px; resize: vertical; }
-.number-input { max-width: 240px; }
-.add-entry-button { width: 100%; padding: 12px; border: 1px dashed #c9977e; border-radius: 10px; background: #fffaf5; color: #95664f; font-size: 15px; font-weight: 700; cursor: pointer; }
-.score-guide { padding: 16px 18px; border-radius: 12px; background: #f5e9dc; color: #755f50; font-size: 14px; line-height: 1.8; }
-.score-guide p { margin: 5px 0 0; }
-.symptom-card h3 { margin: 0 0 12px; color: #594439; font-size: 18px; }
-.conditional-detail { margin-top: 16px; padding: 16px; border: 1px solid #f0dfd2; border-radius: 12px; background: #fff8f1; }
-.conditional-detail h4 { margin: 0 0 10px; color: #95664f; font-size: 16px; }
-.inline-warning { margin-top: 14px; padding: 13px; border-radius: 10px; background: #fff3e5; color: #8b5b2d; font-size: 14px; line-height: 1.8; }
-.warning-card { margin-top: 16px; padding: 18px; border: 1px solid #e8ad9c; border-radius: 13px; background: #fff0e9; color: #a34836; font-size: 15px; line-height: 1.8; }
-.warning-card strong { display: block; margin-bottom: 5px; font-size: 17px; }
-.warning-card p { margin: 6px 0 0; }
-.critical-warning { border-width: 2px; background: #ffebe5; }
-.attention-warning { border-color: #e7c89a; background: #fff7e9; color: #805c2d; }
-.error-message { margin-top: 18px; padding: 14px 16px; border-radius: 10px; background: #fff0e9; color: #a34836; font-size: 15px; line-height: 1.7; }
-.submit-area { margin-top: 29px; text-align: center; }
-.submit-area p { margin-bottom: 14px; color: #88776b; font-size: 14px; line-height: 1.8; }
-.submit-button { width: 100%; max-width: 430px; padding: 17px 20px; border: 0; border-radius: 13px; background: #b97861; color: #fff; font-size: 18px; font-weight: 750; cursor: pointer; box-shadow: 0 5px 12px rgba(151,91,67,.15); }
-.submit-button:hover { background: #a96751; }
-.submit-button:disabled { opacity: .6; cursor: not-allowed; }
-.success-card { margin-top: 60px; padding: 48px 25px; border: 1px solid #eee1d4; border-radius: 18px; background: #fffdf9; text-align: center; box-shadow: 0 5px 18px rgba(119,82,56,.05); }
-.success-icon { display: grid; place-items: center; width: 70px; height: 70px; margin: 0 auto 18px; border-radius: 22px; background: #f7e8dc; color: #a66e55; font-size: 37px; }
-.success-card h2 { margin: 0 0 12px; color: #493d35; font-size: 27px; }
-.success-card > p:not(.success-eyebrow) { max-width: 620px; margin: 0 auto 26px; color: #806e62; font-size: 16px; line-height: 1.9; }
-@media (max-width: 600px) {
-  .report-page { padding: 25px 14px 48px; }
-  .page-header { flex-direction: column; }
-  h1 { font-size: 29px; }
-  .section-heading h2 { font-size: 20px; }
-  .safety-card, .symptom-card { padding: 17px; }
-  .quick-symptom-grid { grid-template-columns: 1fr; }
-  .score-list { gap: 6px; }
-  .score-button { min-height: 82px; }
-  .score-button .score-emoji { font-size: 22px; }
-  .score-button small { font-size: 10px; }
-  .detail-box, .conditional-detail { padding: 13px; }
+
+.page-header,
+.report-container,
+.success-card {
+  max-width: 880px;
+  margin: 0 auto;
 }
+
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 20px;
+  margin-bottom: 28px;
+}
+
+.eyebrow,
+.success-eyebrow {
+  color: #b47d63;
+  font-size: 14px;
+  letter-spacing: 1.8px;
+  font-weight: 700;
+  margin: 0 0 9px;
+}
+
+h1 {
+  color: #493d35;
+  font-size: 34px;
+  margin: 8px 0;
+}
+
+.subtitle {
+  color: #88776b;
+  font-size: 17px;
+  line-height: 1.8;
+  margin: 0;
+}
+
+.back-link {
+  color: #95664f;
+  text-decoration: none;
+  white-space: nowrap;
+  padding: 12px 18px;
+  border: 1px solid #ead9ca;
+  border-radius: 11px;
+  background: #fffdf9;
+  font-size: 16px;
+}
+
+.welcome-card {
+  display: flex;
+  align-items: center;
+  gap: 17px;
+  padding: 23px;
+  margin-bottom: 28px;
+  border: 1px solid #eee1d4;
+  border-radius: 16px;
+  background: #fffdf9;
+  box-shadow: 0 5px 18px rgba(119, 82, 56, .05);
+}
+
+.welcome-icon {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  flex-shrink: 0;
+  border-radius: 16px;
+  background: #f8e8df;
+  color: #b97861;
+  font-size: 31px;
+}
+
+.welcome-card h2 {
+  margin: 0 0 6px;
+  color: #594439;
+  font-size: 21px;
+}
+
+.welcome-card p {
+  margin: 0;
+  color: #88776b;
+  font-size: 16px;
+  line-height: 1.7;
+}
+
+.form-section {
+  margin-bottom: 32px;
+}
+
+.section-heading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 17px;
+}
+
+.section-number {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: 13px;
+  background: #f4e4d8;
+  color: #a66e55;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.section-heading h2 {
+  margin: 0 0 5px;
+  color: #493d35;
+  font-size: 23px;
+}
+
+.section-heading p {
+  margin: 0;
+  color: #8c7b70;
+  font-size: 15px;
+  line-height: 1.7;
+}
+
+.safety-card,
+.symptom-card {
+  display: block;
+  margin-bottom: 14px;
+  padding: 22px;
+  border: 1px solid #eee1d4;
+  border-radius: 15px;
+  background: #fffdf9;
+  box-shadow: 0 4px 14px rgba(119, 82, 56, .035);
+}
+
+.field-label {
+  display: block;
+  margin: 13px 0 8px;
+  color: #59483e;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.temperature-input {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.temperature-input input {
+  width: 190px;
+  padding: 13px 14px;
+  border: 1px solid #e7d5c6;
+  border-radius: 10px;
+  background: #fffaf5;
+  color: #493d35;
+  font: inherit;
+  font-size: 19px;
+}
+
+.temperature-input span {
+  color: #95664f;
+  font-weight: 700;
+  font-size: 18px;
+}
+
+.hint {
+  color: #8d7c70;
+  font-size: 14px;
+  line-height: 1.8;
+  margin: 9px 0 0;
+}
+
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin: 10px 0;
+  color: #665448;
+  font-size: 16px;
+  line-height: 1.65;
+  cursor: pointer;
+}
+
+.check-row input {
+  width: 21px;
+  height: 21px;
+  flex-shrink: 0;
+  accent-color: #b97861;
+}
+
+.important-check {
+  margin: 20px 0 12px;
+  padding: 14px;
+  border-radius: 11px;
+  background: #fff4ed;
+  color: #83543f;
+  font-weight: 700;
+}
+
+.quick-symptom-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 22px;
+  row-gap: 4px;
+  margin-top: 12px;
+}
+
+.symptom-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.symptom-title strong {
+  color: #594439;
+  font-size: 19px;
+}
+
+.score-value {
+  color: #a66e55;
+  font-size: 19px;
+  font-weight: 800;
+}
+
+.symptom-description {
+  margin: 8px 0 17px;
+  color: #88776b;
+  font-size: 15px;
+  line-height: 1.7;
+}
+
+.score-list {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.score-button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 88px;
+  padding: 8px 3px;
+  border: 1px solid #ead9ca;
+  border-radius: 12px;
+  background: #fffaf5;
+  color: #806b5d;
+  cursor: pointer;
+  transition: .15s ease;
+}
+
+.score-button .score-emoji {
+  font-size: 25px;
+  line-height: 1.2;
+}
+
+.score-button strong {
+  font-size: 17px;
+}
+
+.score-button small {
+  color: #927f72;
+  font-size: 11px;
+}
+
+.score-button.active {
+  border: 2px solid #bd8068;
+  background: #f7e5da;
+  color: #8f5845;
+}
+
+.score-button.active small {
+  color: #8f5845;
+}
+
+.detail-box {
+  margin-top: 19px;
+  padding: 17px;
+  border-radius: 12px;
+  background: #fbf1e8;
+}
+
+.detail-heading strong {
+  color: #8f604b;
+  font-size: 16px;
+}
+
+.detail-heading p,
+.empty-entry-hint {
+  margin: 5px 0 13px;
+  color: #8b786b;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.entry-card {
+  margin: 12px 0;
+  padding: 16px;
+  border: 1px solid #efdfd1;
+  border-radius: 12px;
+  background: #fffdf9;
+}
+
+.entry-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 13px;
+}
+
+.entry-title strong {
+  color: #a66e55;
+}
+
+.delete-entry {
+  padding: 7px 11px;
+  border: 0;
+  border-radius: 8px;
+  background: #fff0e9;
+  color: #a34836;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.option-group {
+  margin-bottom: 16px;
+}
+
+.option-title {
+  margin: 0 0 9px;
+  color: #59483e;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.option-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.option-button {
+  min-height: 42px;
+  padding: 9px 13px;
+  border: 1px solid #ead9ca;
+  border-radius: 9px;
+  background: #fffaf5;
+  color: #725e51;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.option-button.selected {
+  border-color: #c78e76;
+  background: #f5e1d6;
+  color: #8f5845;
+  font-weight: 700;
+}
+
+.small-textarea,
+.notes-input,
+.select-input,
+.number-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 13px 14px;
+  border: 1px solid #e7d5c6;
+  border-radius: 10px;
+  background: #fffdf9;
+  color: #493d35;
+  font: inherit;
+  font-size: 16px;
+}
+
+.small-textarea {
+  min-height: 75px;
+  resize: vertical;
+}
+
+.notes-input {
+  min-height: 110px;
+  resize: vertical;
+}
+
+.number-input {
+  max-width: 240px;
+}
+
+.add-entry-button {
+  width: 100%;
+  padding: 12px;
+  border: 1px dashed #c9977e;
+  border-radius: 10px;
+  background: #fffaf5;
+  color: #95664f;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.score-guide {
+  padding: 16px 18px;
+  border-radius: 12px;
+  background: #f5e9dc;
+  color: #755f50;
+  font-size: 14px;
+  line-height: 1.8;
+}
+
+.score-guide p {
+  margin: 5px 0 0;
+}
+
+.symptom-card h3 {
+  margin: 0 0 12px;
+  color: #594439;
+  font-size: 18px;
+}
+
+.conditional-detail {
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid #f0dfd2;
+  border-radius: 12px;
+  background: #fff8f1;
+}
+
+.conditional-detail h4 {
+  margin: 0 0 10px;
+  color: #95664f;
+  font-size: 16px;
+}
+
+.inline-warning {
+  margin-top: 14px;
+  padding: 13px;
+  border-radius: 10px;
+  background: #fff3e5;
+  color: #8b5b2d;
+  font-size: 14px;
+  line-height: 1.8;
+}
+
+.warning-card {
+  margin-top: 16px;
+  padding: 18px;
+  border: 1px solid #e8ad9c;
+  border-radius: 13px;
+  background: #fff0e9;
+  color: #a34836;
+  font-size: 15px;
+  line-height: 1.8;
+}
+
+.warning-card strong {
+  display: block;
+  margin-bottom: 5px;
+  font-size: 17px;
+}
+
+.warning-card p {
+  margin: 6px 0 0;
+}
+
+.critical-warning {
+  border-width: 2px;
+  background: #ffebe5;
+}
+
+.attention-warning {
+  border-color: #e7c89a;
+  background: #fff7e9;
+  color: #805c2d;
+}
+
+.error-message {
+  margin-top: 18px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: #fff0e9;
+  color: #a34836;
+  font-size: 15px;
+  line-height: 1.7;
+}
+
+.submit-area {
+  margin-top: 29px;
+  text-align: center;
+}
+
+.submit-area p {
+  margin-bottom: 14px;
+  color: #88776b;
+  font-size: 14px;
+  line-height: 1.8;
+}
+
+.submit-button {
+  width: 100%;
+  max-width: 430px;
+  padding: 17px 20px;
+  border: 0;
+  border-radius: 13px;
+  background: #b97861;
+  color: #fff;
+  font-size: 18px;
+  font-weight: 750;
+  cursor: pointer;
+  box-shadow: 0 5px 12px rgba(151, 91, 67, .15);
+}
+
+.submit-button:hover {
+  background: #a96751;
+}
+
+.submit-button:disabled {
+  opacity: .6;
+  cursor: not-allowed;
+}
+
+.success-card {
+  margin-top: 60px;
+  padding: 48px 25px;
+  border: 1px solid #eee1d4;
+  border-radius: 18px;
+  background: #fffdf9;
+  text-align: center;
+  box-shadow: 0 5px 18px rgba(119, 82, 56, .05);
+}
+
+.success-icon {
+  display: grid;
+  place-items: center;
+  width: 70px;
+  height: 70px;
+  margin: 0 auto 18px;
+  border-radius: 22px;
+  background: #f7e8dc;
+  color: #a66e55;
+  font-size: 37px;
+}
+
+.success-card h2 {
+  margin: 0 0 12px;
+  color: #493d35;
+  font-size: 27px;
+}
+
+.success-card>p:not(.success-eyebrow) {
+  max-width: 620px;
+  margin: 0 auto 26px;
+  color: #806e62;
+  font-size: 16px;
+  line-height: 1.9;
+}
+
+@media (max-width: 600px) {
+  .report-page {
+    padding: 25px 14px 48px;
+  }
+
+  .page-header {
+    flex-direction: column;
+  }
+
+  h1 {
+    font-size: 29px;
+  }
+
+  .section-heading h2 {
+    font-size: 20px;
+  }
+
+  .safety-card,
+  .symptom-card {
+    padding: 17px;
+  }
+
+  .quick-symptom-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .score-list {
+    gap: 6px;
+  }
+
+  .score-button {
+    min-height: 82px;
+  }
+
+  .score-button .score-emoji {
+    font-size: 22px;
+  }
+
+  .score-button small {
+    font-size: 10px;
+  }
+
+  .detail-box,
+  .conditional-detail {
+    padding: 13px;
+  }
+}
+
+/* 送出成功後才顯示的全螢幕紅色警報 */
+.critical-alert-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 20px;
+  background: rgba(65, 20, 16, 0.82);
+  backdrop-filter: blur(5px);
+}
+
+.critical-alert-dialog {
+  width: 100%;
+  max-width: 540px;
+  max-height: 90vh;
+  overflow-y: auto;
+  padding: 30px;
+  border: 3px solid #bd3028;
+  border-radius: 18px;
+  background: #fffaf7;
+  color: #6f2923;
+  text-align: center;
+  box-shadow: 0 15px 50px rgba(0, 0, 0, 0.3);
+}
+
+.critical-alert-icon {
+  display: grid;
+  place-items: center;
+  width: 66px;
+  height: 66px;
+  margin: 0 auto 15px;
+  border-radius: 50%;
+  background: #bd3028;
+  color: white;
+  font-size: 42px;
+  font-weight: 800;
+}
+
+.critical-alert-eyebrow {
+  margin: 0 0 10px;
+  color: #bd3028;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+}
+
+.critical-alert-dialog h2 {
+  margin: 0 0 15px;
+  color: #a5221c;
+  font-size: 28px;
+  font-weight: 800;
+}
+
+.critical-alert-message {
+  color: #75433c;
+  font-size: 16px;
+  line-height: 1.9;
+}
+
+.critical-alert-details {
+  margin: 20px 0;
+  padding: 15px;
+  border-radius: 10px;
+  background: #fff0eb;
+  text-align: left;
+}
+
+.critical-alert-details p {
+  margin: 6px 0;
+  color: #75433c;
+  line-height: 1.8;
+}
+
+.critical-alert-instruction {
+  margin-top: 18px;
+  padding: 17px;
+  border-left: 5px solid #bd3028;
+  border-radius: 0 10px 10px 0;
+  background: #fde7e2;
+  color: #842b24;
+  text-align: left;
+  line-height: 1.9;
+}
+
+.critical-alert-instruction strong {
+  font-size: 17px;
+}
+
+.critical-alert-instruction p {
+  margin: 8px 0 0;
+  font-size: 15px;
+}
+
+.critical-alert-button {
+  width: 100%;
+  margin-top: 22px;
+  padding: 15px;
+  border: none;
+  border-radius: 11px;
+  background: #b52c25;
+  color: white;
+  font-size: 16px;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.critical-alert-button:hover {
+  background: #92221d;
+}
+
+@media (max-width: 600px) {
+  .critical-alert-dialog {
+    padding: 22px 18px;
+  }
+
+  .critical-alert-dialog h2 {
+    font-size: 24px;
+  }
+
+  .critical-alert-message {
+    font-size: 15px;
+  }
+}
+
 </style>

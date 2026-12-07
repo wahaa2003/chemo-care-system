@@ -75,6 +75,7 @@ function getStatusLabel(status: ReportStatus) {
         unread: '尚未讀取',
         read: '已讀取',
         replied: '已回覆',
+        processed: '已處理',
     }
 
     return labels[status] || '未知狀態'
@@ -196,7 +197,9 @@ function goHome() {
                             {{ getRiskLabel(report.riskLevel) }}
                         </span>
 
-                        <span class="care-status">
+                        <span class="care-status" :class="'care-status-' + report.status" :title="report.status === 'processed'
+                            ? '護理團隊已將這筆症狀回報標記為已處理'
+                            : ''">
                             {{ getStatusLabel(report.status) }}
                         </span>
                     </div>
@@ -383,7 +386,6 @@ function goHome() {
 </template>
 
 <style scoped>
-
 .journal-page {
     min-height: 100vh;
     background: #fbf5ed;
@@ -630,7 +632,7 @@ h1 {
     margin-top: 18px;
 }
 
-.basic-info > div {
+.basic-info>div {
     display: flex;
     flex-direction: column;
     gap: 7px;
@@ -869,9 +871,15 @@ h1 {
         flex-direction: column;
     }
 
-    .bottom-actions > * {
+    .bottom-actions>* {
         width: 100%;
     }
 }
 
+/* 護理師已標記處理完成 */
+.care-status-processed {
+    color: #477b65;
+    background: #e8f3ec;
+    border: 1px solid #cfe1d4;
+}
 </style>

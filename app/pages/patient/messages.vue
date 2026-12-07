@@ -1,6 +1,10 @@
-
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import {
+  ref,
+  onMounted,
+  onBeforeUnmount,
+  watch,
+} from 'vue'
 import { doc, getDoc } from 'firebase/firestore'
 
 definePageMeta({
@@ -14,10 +18,14 @@ const {
   messages,
   loading,
   error,
-  loadMessages,
+  listenToMessages,
   sendMessage,
   markMessageAsRead,
 } = useMessages()
+
+let stopListening: (() => void) | null = null
+
+const processingReadIds = new Set<string>()
 
 const nurseId = ref('')
 const messageText = ref('')
@@ -44,58 +52,46 @@ function formatTime(value: any) {
   })
 }
 
-async function refreshMessages() {
+function startMessageListener() {
   const patientId = $auth.currentUser?.uid
-  if (!patientId) return
 
-  try {
-    pageError.value = ''
+  if (!patientId || !nurseId.value) return
 
-    console.log('1. 開始載入訊息')
-    await loadMessages(patientId)
-
-    console.log('2. 訊息載入成功')
-    console.log('目前病人 UID：', patientId)
-
-    const unread = messages.value.filter(
-      item =>
-        item.senderRole === 'nurse' &&
-        item.isRead === false
-    )
-
-    console.log('3. 未讀訊息數量：', unread.length)
-
-    for (const item of unread) {
-      console.log('4. 準備更新訊息：', {
-        id: item.id,
-        patientId: item.patientId,
-        nurseId: item.nurseId,
-        senderId: item.senderId,
-        senderRole: item.senderRole,
-        isRead: item.isRead,
-      })
-
-      try {
-        await markMessageAsRead(item.id)
-        console.log('5. 已讀更新成功：', item.id)
-      } catch (err) {
-        console.error('5. 已讀更新失敗：', {
-          messageId: item.id,
-          error: err,
-          messageData: item,
-        })
-        throw err
-      }
-    }
-  } catch (err) {
-    console.error('訊息頁面錯誤：', err)
-
-    pageError.value = err instanceof Error
-      ? err.message
-      : '讀取訊息失敗'
+  // 停止之前的監聽
+  if (stopListening) {
+    stopListening()
+    stopListening = null
   }
-}
 
+  pageError.value = ''
+
+  // 開始監聽目前病人與負責護理師的對話
+  stopListening = listenToMessages(
+    patientId,
+    nurseId.value
+  )
+}
+// 護理師傳來新訊息時，自動標記為已讀
+watch(messages, async (newMessages) => {
+  const unreadMessages = newMessages.filter(
+    item =>
+      item.senderRole === 'nurse' &&
+      item.isRead === false &&
+      !processingReadIds.has(item.id)
+  )
+
+  for (const item of unreadMessages) {
+    processingReadIds.add(item.id)
+
+    try {
+      await markMessageAsRead(item.id)
+    } catch (err) {
+      processingReadIds.delete(item.id)
+
+      console.error('更新訊息已讀狀態失敗：', err)
+    }
+  }
+})
 async function handleSend() {
   const content = messageText.value.trim()
   const patientId = $auth.currentUser?.uid
@@ -115,7 +111,6 @@ async function handleSend() {
     })
 
     messageText.value = ''
-    await refreshMessages()
   } catch (err) {
     pageError.value = err instanceof Error
       ? err.message
@@ -150,7 +145,7 @@ onMounted(async () => {
     nurseId.value = patientSnap.data().assignedNurseId || ''
 
     if (nurseId.value) {
-      await refreshMessages()
+      startMessageListener()
     }
   } catch (err) {
     pageError.value = err instanceof Error
@@ -160,6 +155,13 @@ onMounted(async () => {
     pageLoading.value = false
   }
 })
+// 離開頁面時停止即時監聽
+onBeforeUnmount(() => {
+  if (stopListening) {
+    stopListening()
+    stopListening = null
+  }
+}) 
 </script>
 
 <template>
@@ -195,14 +197,6 @@ onMounted(async () => {
             <span class="eyebrow">YOUR CARE TEAM</span>
             <h2>照護對話</h2>
           </div>
-
-          <button
-            class="refresh-button"
-            :disabled="loading || pageLoading || !nurseId"
-            @click="refreshMessages"
-          >
-            {{ loading ? '載入中...' : '重新整理' }}
-          </button>
         </header>
 
         <div v-if="pageLoading" class="empty">
@@ -220,19 +214,12 @@ onMounted(async () => {
               正在載入訊息...
             </div>
 
-            <div
-              v-else-if="messages.length === 0"
-              class="empty"
-            >
+            <div v-else-if="messages.length === 0" class="empty">
               目前還沒有訊息，可以傳送第一則訊息給護理師。
             </div>
 
-            <article
-              v-for="item in messages"
-              :key="item.id"
-              class="message-row"
-              :class="item.senderRole === 'patient' ? 'mine' : 'theirs'"
-            >
+            <article v-for="item in messages" :key="item.id" class="message-row"
+              :class="item.senderRole === 'patient' ? 'mine' : 'theirs'">
               <div class="bubble">
                 <span class="sender">
                   {{ item.senderRole === 'patient' ? '我' : '護理師' }}
@@ -249,19 +236,11 @@ onMounted(async () => {
           </div>
 
           <form class="send-area" @submit.prevent="handleSend">
-            <textarea
-              v-model="messageText"
-              rows="3"
-              maxlength="2000"
-              placeholder="輸入想詢問護理師的問題..."
-            />
+            <textarea v-model="messageText" rows="3" maxlength="2000" placeholder="輸入想詢問護理師的問題..." />
 
             <div class="send-footer">
               <span>{{ messageText.length }}/2000</span>
-              <button
-                type="submit"
-                :disabled="sending || !messageText.trim()"
-              >
+              <button type="submit" :disabled="sending || !messageText.trim()">
                 {{ sending ? '傳送中...' : '傳送訊息' }}
               </button>
             </div>
@@ -286,32 +265,51 @@ onMounted(async () => {
   box-sizing: border-box;
 }
 
+:global(html),
+:global(body),
+:global(#__nuxt) {
+  min-height: 100%;
+  margin: 0;
+  background: #fbf5ed;
+}
+
+:global(body) {
+  background: #fbf5ed;
+}
+
 .page {
+  width: 100%;
+  max-width: 1000px;
   min-height: 100vh;
-  background: #f5f5f1;
-  color: #343b30;
+  margin: 0 auto;
+  padding: 30px 24px 55px;
+  color: #493d35;
+  background: transparent;
+  font-size: 17px;
 }
 
 .topbar {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-  padding: 20px 5%;
-  background: white;
-  border-bottom: 1px solid #e1e3e2;
+  align-items: flex-start;
+  gap: 20px;
+  padding-bottom: 28px;
+  border-bottom: 1px solid #eadbce;
 }
 
 .eyebrow {
-  margin: 0 0 7px;
-  color: #7489a0;
-  font-size: 11px;
-  letter-spacing: 1.5px;
+  margin: 0 0 10px;
+  color: #b47d63;
+  font-size: 0.85rem;
+  letter-spacing: 1.6px;
+  font-weight: 700;
 }
 
 .topbar h1 {
   margin: 0;
-  font-size: 21px;
+  color: #493d35;
+  font-size: 2.2rem;
+  font-weight: 700;
 }
 
 .top-actions {
@@ -323,42 +321,54 @@ onMounted(async () => {
 .back-link,
 .logout-button,
 .refresh-button {
-  padding: 9px 14px;
-  border: 1px solid #dfe2e3;
-  border-radius: 7px;
-  background: white;
-  color: #526b88;
+  padding: 11px 19px;
+  border: 1px solid #e8d7c8;
+  border-radius: 10px;
+  background: #fffdf9;
+  color: #906a55;
   text-decoration: none;
   cursor: pointer;
-  font-size: 13px;
+  font-size: 0.95rem;
+  transition: 0.2s;
+}
+
+.back-link:hover,
+.logout-button:hover,
+.refresh-button:hover:not(:disabled) {
+  border-color: #c9977e;
+  background: #f8eae0;
 }
 
 .content {
-  width: min(900px, 100%);
+  width: 100%;
   margin: 0 auto;
-  padding: 32px 20px 55px;
+  padding-top: 32px;
 }
 
 .intro {
-  margin-bottom: 22px;
+  margin-bottom: 28px;
 }
 
 .intro h2 {
-  margin: 0 0 8px;
-  font-size: 24px;
+  margin: 0 0 10px;
+  color: #594439;
+  font-size: 1.55rem;
+  font-weight: 700;
 }
 
 .intro p {
-  color: #858981;
-  font-size: 14px;
-  line-height: 1.8;
+  margin: 0;
+  color: #88776b;
+  font-size: 1rem;
+  line-height: 1.9;
 }
 
 .chat-card {
-  padding: 22px;
-  border: 1px solid #e1e3e2;
-  border-radius: 10px;
-  background: white;
+  padding: 26px;
+  border: 1px solid #eddfd2;
+  border-radius: 16px;
+  background: #fffdf9;
+  box-shadow: 0 5px 16px rgba(119, 82, 56, 0.045);
 }
 
 .chat-header {
@@ -366,41 +376,51 @@ onMounted(async () => {
   justify-content: space-between;
   align-items: center;
   gap: 15px;
-  padding-bottom: 18px;
-  border-bottom: 1px solid #eceeeb;
+  padding-bottom: 20px;
+  border-bottom: 1px solid #f1e7df;
 }
 
 .chat-header h2 {
   margin: 0;
-  font-size: 19px;
+  color: #594439;
+  font-size: 1.35rem;
+  font-weight: 700;
+}
+
+.refresh-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .messages {
   display: flex;
   flex-direction: column;
-  gap: 15px;
-  min-height: 280px;
-  max-height: 480px;
+  gap: 18px;
+  min-height: 300px;
+  max-height: 500px;
   overflow-y: auto;
-  padding: 20px 3px;
+  padding: 24px 3px;
 }
 
 .empty {
   margin: auto;
-  color: #929990;
-  font-size: 14px;
+  padding: 25px 12px;
+  color: #a18c7d;
+  font-size: 1rem;
+  line-height: 1.8;
   text-align: center;
 }
 
 .unassigned {
   padding: 45px 15px;
+  color: #88776b;
+  line-height: 1.9;
   text-align: center;
-  color: #858981;
-  line-height: 1.8;
 }
 
 .unassigned h3 {
-  color: #526b88;
+  color: #a66e55;
+  font-size: 1.2rem;
 }
 
 .message-row {
@@ -416,61 +436,103 @@ onMounted(async () => {
 }
 
 .bubble {
-  max-width: min(78%, 520px);
-  padding: 12px 15px;
-  border-radius: 12px;
-  background: #f0f2ee;
+  max-width: min(78%, 560px);
+  padding: 14px 17px;
+  border: 1px solid #eddfd2;
+  border-radius: 15px;
+  background: #f8eee5;
   overflow-wrap: anywhere;
 }
 
 .mine .bubble {
-  background: #eaf0f4;
+  border-color: #e8d2c3;
+  border-radius: 15px 15px 3px 15px;
+  background: #f2dfd2;
+}
+
+.theirs .bubble {
+  border-radius: 15px 15px 15px 3px;
+  background: #fff8f0;
 }
 
 .sender,
 .message-time {
   display: block;
-  color: #858981;
-  font-size: 11px;
+  color: #a18470;
+  font-size: 0.78rem;
+}
+
+.sender {
+  font-weight: 700;
 }
 
 .bubble p {
-  margin: 8px 0;
-  line-height: 1.7;
+  margin: 9px 0;
+  color: #594439;
+  font-size: 1rem;
+  line-height: 1.8;
   white-space: pre-wrap;
 }
 
+.message-time {
+  color: #a18c7d;
+  text-align: right;
+}
+
 .send-area {
-  padding-top: 18px;
-  border-top: 1px solid #eceeeb;
+  padding-top: 22px;
+  border-top: 1px solid #f1e7df;
 }
 
 .send-area textarea {
   width: 100%;
+  min-height: 100px;
   resize: vertical;
-  padding: 12px;
-  border: 1px solid #dfe2e3;
-  border-radius: 8px;
+  padding: 15px;
+  border: 1px solid #e8d7c8;
+  border-radius: 12px;
+  outline: none;
+  background: #fffaf5;
+  color: #594439;
   font: inherit;
-  line-height: 1.6;
+  font-size: 1rem;
+  line-height: 1.7;
+  transition: 0.2s;
+}
+
+.send-area textarea::placeholder {
+  color: #b5a293;
+}
+
+.send-area textarea:focus {
+  border-color: #c9977e;
+  box-shadow: 0 0 0 3px rgba(201, 151, 126, 0.13);
 }
 
 .send-footer {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-top: 10px;
-  color: #929990;
-  font-size: 12px;
+  gap: 12px;
+  margin-top: 13px;
+  color: #a18c7d;
+  font-size: 0.85rem;
 }
 
 .send-footer button {
-  padding: 10px 20px;
+  padding: 12px 21px;
   border: 0;
-  border-radius: 7px;
-  background: #7489a0;
+  border-radius: 10px;
+  background: #b97861;
   color: white;
   cursor: pointer;
+  font-size: 0.95rem;
+  font-weight: 650;
+  transition: 0.2s;
+}
+
+.send-footer button:hover:not(:disabled) {
+  background: #a56650;
 }
 
 .send-footer button:disabled {
@@ -479,24 +541,39 @@ onMounted(async () => {
 }
 
 .error {
-  margin-top: 15px;
+  margin-top: 18px;
+  padding: 13px 16px;
+  border: 1px solid #edc9c2;
+  border-radius: 10px;
+  background: #fff0ed;
   color: #bd514b;
+  line-height: 1.7;
 }
 
 .notice {
-  margin-top: 20px;
-  padding: 14px;
-  border-left: 3px solid #c18a52;
-  background: #f7f0e7;
+  margin-top: 22px;
+  padding: 16px 18px;
+  border-left: 4px solid #c18a52;
+  border-radius: 0 10px 10px 0;
+  background: #f5e8dc;
   color: #806344;
-  font-size: 13px;
-  line-height: 1.8;
+  font-size: 0.9rem;
+  line-height: 1.9;
 }
 
 @media (max-width: 600px) {
+  .page {
+    padding: 22px 16px 40px;
+    font-size: 16px;
+  }
+
   .topbar {
-    align-items: flex-start;
     flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .topbar h1 {
+    font-size: 1.85rem;
   }
 
   .top-actions {
@@ -505,15 +582,33 @@ onMounted(async () => {
   }
 
   .content {
-    padding: 24px 14px 40px;
+    padding-top: 25px;
+  }
+
+  .intro h2 {
+    font-size: 1.35rem;
   }
 
   .chat-card {
-    padding: 16px;
+    padding: 18px;
+  }
+
+  .chat-header {
+    align-items: flex-start;
+  }
+
+  .messages {
+    min-height: 260px;
+    max-height: 450px;
   }
 
   .bubble {
     max-width: 90%;
+    padding: 12px 14px;
+  }
+
+  .send-footer button {
+    padding: 11px 16px;
   }
 }
 </style>

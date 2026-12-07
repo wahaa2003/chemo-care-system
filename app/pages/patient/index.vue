@@ -1,9 +1,51 @@
 <script setup lang="ts">
+import { ref, onMounted } from 'vue'
+
 definePageMeta({
   middleware: 'auth',
 })
 
 const { profile, logout } = useAuth()
+
+// 病人首頁的鼓勵標語
+const welcomeSlogans = [
+  '記得照顧自己的身體，並依照醫療團隊的指示，持續記錄每日健康狀況。',
+  '今天也辛苦了，記得留一點時間給自己，照顧身體也照顧心情。',
+  '每一次如實記錄，都是幫助醫療團隊了解近況的重要一步。',
+  '身體的感受值得被重視，今天也別忘了留意自己的變化。',
+  '不必急著要求自己做到完美，按照自己的步調慢慢來。',
+  '休息也是照護的一部分，記得依照醫療團隊的建議照顧自己。',
+  '今天也請溫柔地對待自己，有任何不適都記得如實回報。',
+  '每一天的狀況都值得被記下，持續關心自己的健康。',
+]
+
+// 預設標語，等頁面載入後再隨機選擇
+const welcomeSlogan = ref(welcomeSlogans[0])
+
+// 每次進入首頁，隨機抽取與上次不同的標語
+onMounted(() => {
+  const storageKey = 'chemo-care-patient-welcome-slogan'
+
+  // 取得上一次顯示的標語
+  const previousSlogan = sessionStorage.getItem(storageKey)
+
+  // 排除上一則標語，避免連續重複
+  const availableSlogans = welcomeSlogans.filter(
+    slogan => slogan !== previousSlogan
+  )
+
+  // 隨機選擇一則
+  const randomIndex = Math.floor(Math.random() * availableSlogans.length)
+
+  // 使用 ?? 確保取得的標語一定是字串
+  const selectedSlogan =
+    availableSlogans[randomIndex] ??
+    '記得照顧自己的身體，並依照醫療團隊的指示，持續記錄每日健康狀況。'
+
+  // 更新畫面並記錄本次標語
+  welcomeSlogan.value = selectedSlogan
+  sessionStorage.setItem(storageKey, selectedSlogan)
+})
 
 async function handleLogout() {
   await logout()
@@ -32,8 +74,7 @@ async function handleLogout() {
         <p class="welcome-label">DAILY CARE</p>
         <h2>今天也辛苦了</h2>
         <p>
-          記得照顧自己的身體，並依照醫療團隊的指示，
-          持續記錄每日健康狀況。
+          {{ welcomeSlogan }}
         </p>
       </div>
     </section>
@@ -44,7 +85,7 @@ async function handleLogout() {
           <p class="section-eyebrow">HEALTH SERVICES</p>
           <h2>健康照護功能</h2>
         </div>
-        <span class="section-count">05 項功能</span>
+        <span class="section-count">4 項功能</span>
       </div>
 
       <div class="feature-grid">
@@ -100,20 +141,12 @@ async function handleLogout() {
           </NuxtLink>
         </article>
 
-        <article class="feature-card">
-          <div class="feature-top">
-            <span class="feature-icon">✉</span>
-            <span class="feature-number">04</span>
-          </div>
-          <h3>醫病留言本</h3>
-          <p>整理下次門診想詢問醫療團隊的問題，方便後續溝通與追蹤。</p>
-          <span class="coming-soon">下一階段開發</span>
-        </article>
+
 
         <article class="feature-card">
           <div class="feature-top">
             <span class="feature-icon">☏</span>
-            <span class="feature-number">05</span>
+            <span class="feature-number">04</span>
           </div>
           <h3>護理師訊息</h3>
           <p>查看護理師的關懷與回覆，維持病人與醫療團隊的雙向聯繫。</p>
@@ -157,6 +190,18 @@ async function handleLogout() {
 </template>
 
 <style scoped>
+:global(html),
+:global(body),
+:global(#__nuxt) {
+  min-height: 100%;
+  margin: 0;
+  background: #fbf5ed;
+}
+
+:global(body) {
+  background: #fbf5ed;
+}
+
 .dashboard {
   width: 100%;
   max-width: 1000px;
@@ -164,8 +209,10 @@ async function handleLogout() {
   margin: 0 auto;
   padding: 30px 24px 55px;
   color: #493d35;
-  background: #fbf5ed;
+  background: transparent;
   font-size: 17px;
+  position: relative;
+  z-index: 1;
 }
 
 .dashboard-header {
@@ -343,16 +390,6 @@ async function handleLogout() {
   color: #88776b;
   font-size: 1rem;
   line-height: 1.9;
-}
-
-.coming-soon {
-  display: inline-block;
-  margin-top: 14px;
-  padding: 7px 12px;
-  border-radius: 8px;
-  background: #f5eee6;
-  color: #927c6c;
-  font-size: 0.85rem;
 }
 
 .account-section {

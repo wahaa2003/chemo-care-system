@@ -717,102 +717,382 @@ const weeklyClinicalSummary = computed(() => {
   return sentences.join('')
 })
 
-// 篩選後的回報
-// 篩選後的回報：高風險優先、未處理優先、最新回報優先
+// 病人補充觀察欄位沿用目前 Firestore 的結構，不在護理頁新增或寫入欄位。
+interface AdditionalSymptomsView {
+  vomitingCount?: number
+  diarrheaCount?: number
+  constipation?: boolean
+  mouthSores?: boolean
+  swallowingDifficulty?: boolean
+  chills?: boolean
+  shortnessOfBreath?: boolean
+  appetite?: 'normal' | 'reduced' | 'poor'
+  foodIntake?: 'normal' | 'half' | 'little' | 'none'
+  fluidIntakeMl?: number
+  urineReduced?: boolean
+  bruising?: boolean
+  notes?: string
+}
+
+const selectedAdditionalSymptoms = computed<AdditionalSymptomsView | null>(() => {
+  const item = selectedItem.value as unknown as {
+    additionalSymptoms?: AdditionalSymptomsView
+  } | null
+  return item?.additionalSymptoms ?? null
+})
+
+const additionalNotes = computed(() => {
+  const value = selectedAdditionalSymptoms.value?.notes
+  return typeof value === 'string' ? value.trim() : ''
+})
+
+function hasNote(note: string, keyword: string): boolean {
+  return note.includes(keyword)
+}
+
+function getNoteSegment(note: string, keyword: string): string {
+  return note
+    .split(/[；\n]/)
+    .map(part => part.trim())
+    .find(part => part.includes(keyword)) || ''
+}
+
+// 卡片上的補充觀察提示，讓護理師不用逐張開啟也能先看到重要線索。
+function getReportAttentionHints(report: typeof reports.value[number]): string[] {
+  const extra = (report as unknown as {
+    additionalSymptoms?: AdditionalSymptomsView
+  }).additionalSymptoms
+  const note = typeof extra?.notes === 'string' ? extra.notes : ''
+  const hints: string[] = []
+
+  if (Number(extra?.vomitingCount) >= 3) hints.push(`嘔吐 ${extra?.vomitingCount} 次`)
+  else if (Number(extra?.vomitingCount) > 0) hints.push('有嘔吐')
+  if (Number(extra?.diarrheaCount) >= 3) hints.push(`腹瀉 ${extra?.diarrheaCount} 次`)
+  else if (Number(extra?.diarrheaCount) > 0) hints.push('有腹瀉')
+  if (extra?.shortnessOfBreath) hints.push('呼吸困難')
+  if (extra?.chills) hints.push('畏寒／發冷')
+  if (extra?.swallowingDifficulty) hints.push('吞嚥困難')
+  if (extra?.foodIntake === 'none') hints.push('幾乎無法進食')
+  if (extra?.urineReduced) hints.push('尿量減少')
+  if (extra?.bruising) hints.push('不明瘀青')
+  if (extra?.mouthSores) hints.push('口腔潰瘍')
+  if (hasNote(note, '咳嗽：有')) hints.push('咳嗽')
+  if (hasNote(note, '喉嚨痛：有')) hints.push('喉嚨痛')
+  if (hasNote(note, '排尿疼痛：有')) hints.push('排尿疼痛')
+  if (hasNote(note, '導管／注射部位紅腫：有')) hints.push('導管部位紅腫')
+  if (hasNote(note, '胸痛：有')) hints.push('胸痛')
+  if (hasNote(note, '非預期體重下降：病人自述有')) hints.push('自述體重下降')
+
+  return [...new Set(hints)].slice(0, 5)
+}
+
+// 護理檢視優先序：紅色警示置頂，其次為嚴重嘔吐、呼吸困難、胸痛、體重下降等補充警訊。
+// 此排序只影響清單呈現，不會改寫 Firestore 已儲存的紅黃綠 riskLevel。
+function getReportTriagePriority(report: typeof reports.value[number]): number {
+  const extra = (report as unknown as {
+    additionalSymptoms?: AdditionalSymptomsView
+  }).additionalSymptoms
+  const note = typeof extra?.notes === 'string' ? extra.notes : ''
+
+  if (report.riskLevel === 'red' || Number(report.temperature) >= 38 || report.bleeding) return 0
+  if (extra?.shortnessOfBreath || hasNote(note, '胸痛：有')) return 1
+  if (
+    Number(extra?.vomitingCount) >= 3 ||
+    hasNote(note, '非預期體重下降：病人自述有') ||
+    extra?.foodIntake === 'none'
+  ) return 1
+  if (report.riskLevel === 'yellow') return 2
+  if (getReportAttentionHints(report).length > 0) return 3
+  return 4
+}
+
+// 先依護理檢視優先序，再依未處理狀態，最後依最新回報時間排列。
 const filteredReports = computed(() => {
-  const riskPriority: Record<string, number> = {
-    red: 1,
-    yellow: 2,
-    green: 3,
-  }
-
-  const statusPriority: Record<string, number> = {
-    unread: 1,
-    read: 2,
-    replied: 3,
-  }
-
   return reports.value
     .filter(item => {
+
+      // 風險等級篩選
       const riskMatch =
         filterRisk.value === 'all' ||
         item.riskLevel === filterRisk.value
 
-      const statusMatch =
-        filterStatus.value === 'all' ||
-        item.status === filterStatus.value
+      // 處理狀態篩選
+      let statusMatch = false
+
+      if (filterStatus.value === 'all') {
+        // 預設清單排除已處理回報
+        statusMatch = item.status !== 'processed'
+      } else if (filterStatus.value === 'processed') {
+        // 已處理只能透過專屬篩選查看
+        statusMatch = item.status === 'processed'
+      } else {
+        // 其他三種狀態各自獨立顯示
+        statusMatch = item.status === filterStatus.value
+      }
 
       return riskMatch && statusMatch
     })
     .sort((a, b) => {
-      // 第一順位：風險等級
+
+      // 高風險優先
+      const riskPriority: Record<string, number> = {
+        red: 1,
+        yellow: 2,
+        green: 3,
+      }
+
       const riskDifference =
         (riskPriority[a.riskLevel] ?? 99) -
         (riskPriority[b.riskLevel] ?? 99)
 
-      if (riskDifference !== 0) {
-        return riskDifference
+      if (riskDifference !== 0) return riskDifference
+
+      // 未處理優先，其次已讀、已回覆
+      const statusPriority: Record<string, number> = {
+        unread: 1,
+        read: 2,
+        replied: 3,
+        processed: 4,
       }
 
-      // 第二順位：處理狀態
       const statusDifference =
         (statusPriority[a.status] ?? 99) -
         (statusPriority[b.status] ?? 99)
 
-      if (statusDifference !== 0) {
-        return statusDifference
-      }
+      if (statusDifference !== 0) return statusDifference
 
-      // 第三順位：最新回報優先
-      const aTime = a.createdAt instanceof Date
+      // 最新回報優先
+      const timeA = a.createdAt instanceof Date
         ? a.createdAt.getTime()
         : 0
 
-      const bTime = b.createdAt instanceof Date
+      const timeB = b.createdAt instanceof Date
         ? b.createdAt.getTime()
         : 0
 
-      return bTime - aTime
+      return timeB - timeA
     })
 })
-// 自動整理護理師需要優先注意的資訊
+
+// 系統照護摘要：將安全警訊、症狀分數、補充觀察及追蹤方向分開整理。
+// 內容只根據病人已填寫並儲存的資料產生，不作診斷，也不變更原本的風險分級。
 const clinicalSummary = computed(() => {
   const item = selectedItem.value
+  if (!item) return null
 
-  if (!item) return ''
+  const extra = selectedAdditionalSymptoms.value
+  const note = additionalNotes.value
+  const redFlags: Array<{ title: string; detail: string }> = []
+  const priorityFlags: string[] = []
+  const followUpItems: string[] = []
 
-  const findings: string[] = []
-
-  if (item.temperature >= 38) {
-    findings.push(`體溫 ${item.temperature}°C，已達系統設定的警示門檻`)
+  const temperature = Number(item.temperature)
+  if (Number.isFinite(temperature) && temperature >= 38) {
+    redFlags.push({
+      title: `體溫 ${temperature.toFixed(1)}°C，達化療期間發燒警示門檻`,
+      detail: '化療期間體溫達 38°C 或以上可能是感染警訊。請立即依院方提供的緊急聯絡與就醫流程處理，不要只等待 App 或訊息回覆，也不要自行服用退燒藥後觀察而延誤聯繫。',
+    })
+    followUpItems.push('確認病人是否已立即聯絡治療團隊或依院方指示就醫，記錄聯絡時間、回覆內容及後續處置；不可為了補問資料而延後緊急處理。')
   }
 
   if (item.bleeding) {
-    findings.push('病人回報有出血情形')
+    redFlags.push({
+      title: '病人回報有出血線索',
+      detail: '既有出血欄位可能包含出血、血便或血尿等情形。請立即確認出血來源、部位、量、是否持續，以及有無頭暈、虛弱或其他伴隨症狀，並依院方流程處理。',
+    })
+    followUpItems.push('確認出血位置、型態、顏色、量與持續時間；釐清是否為血便、血尿或其他出血，並核對已採取的處置。')
   }
 
-  if (item.pain >= 4) {
-    findings.push(`疼痛程度偏高（${item.pain}/5）`)
+  if (extra?.shortnessOfBreath) {
+    redFlags.push({
+      title: '病人回報呼吸困難，需立即確認當下狀況',
+      detail: '請立即確認呼吸困難是否仍存在、是否惡化，以及是否伴隨胸痛、嘴唇發紫、意識改變或無法完整說話。若症狀明顯、急遽惡化或有其他急症表現，應依院內緊急流程啟動評估，不可只等待訊息回覆。',
+    })
+    followUpItems.push('立即確認呼吸困難目前是否持續、發作時間、活動或休息時是否發生，以及是否合併胸痛或意識改變；必要時依緊急流程處理。')
   }
 
-  if (item.fatigue >= 4) {
-    findings.push(`疲倦程度偏高（${item.fatigue}/5）`)
+  if (hasNote(note, '胸痛：有')) {
+    redFlags.push({
+      title: '病人補充資料提及胸痛',
+      detail: '請確認胸痛目前是否持續、開始時間、程度及是否伴隨呼吸困難、冒冷汗、暈眩或昏厥；若正在發作、嚴重或合併上述症狀，依院內緊急流程處理。',
+    })
+    followUpItems.push('確認胸痛發生時間、目前是否仍痛、程度及伴隨症狀，並依院內流程決定是否需立即評估。')
   }
 
-  if (item.nausea >= 4) {
-    findings.push(`噁心程度偏高（${item.nausea}/5）`)
+  const coreSymptoms = [
+    { key: 'pain', label: '疼痛', value: Number(item.pain) },
+    { key: 'fatigue', label: '疲倦', value: Number(item.fatigue) },
+    { key: 'nausea', label: '噁心', value: Number(item.nausea) },
+    { key: 'numbness', label: '周邊神經麻木', value: Number(item.numbness) },
+  ]
+
+  for (const symptom of coreSymptoms) {
+    if (symptom.value >= 4) {
+      priorityFlags.push(`${symptom.label}程度偏高（${symptom.value}/5），請確認開始時間、持續時間、變化及對睡眠、進食、行走或日常活動的影響。`)
+      followUpItems.push(`進一步了解${symptom.label}的發生位置、頻率、持續時間、誘發或緩解因素，以及是否影響日常生活。`)
+    } else if (symptom.value === 3) {
+      priorityFlags.push(`${symptom.label}回報 3/5，屬中度自述分數；請與病人前次紀錄比較，確認是否持續或增加。`)
+    }
   }
 
-  if (item.numbness >= 4) {
-    findings.push(`手腳麻木程度偏高（${item.numbness}/5）`)
+  if (extra) {
+    const vomitingCount = Number(extra.vomitingCount)
+    const diarrheaCount = Number(extra.diarrheaCount)
+
+    if (vomitingCount >= 3) {
+      priorityFlags.push(`今日嘔吐 ${vomitingCount} 次，請優先確認是否能保留水分、食物及藥物，以及止吐藥使用後的效果。`)
+      followUpItems.push('確認嘔吐次數與時間、是否能喝水及保留藥物、尿量是否減少，以及止吐藥是否依醫囑使用和是否有效。')
+    } else if (vomitingCount > 0) {
+      priorityFlags.push(`今日嘔吐 ${vomitingCount} 次，請確認頻率是否增加及飲水、進食情況。`)
+      followUpItems.push('追問嘔吐發生時間、次數、是否能保留水分與藥物，以及止吐藥使用情形。')
+    }
+
+    if (diarrheaCount >= 3) {
+      priorityFlags.push(`今日腹瀉 ${diarrheaCount} 次，請確認糞便性狀、腹痛、血便、頭暈及尿量變化。`)
+      followUpItems.push('確認腹瀉次數、糞便性狀、腹痛或血便，以及是否伴隨頭暈、口乾或尿量減少。')
+    } else if (diarrheaCount > 0) {
+      priorityFlags.push(`今日腹瀉 ${diarrheaCount} 次，請持續確認糞便性狀及水分狀況。`)
+      followUpItems.push('追問腹瀉持續時間、糞便性狀、飲水及尿量是否有變化。')
+    }
+
+    if (extra.swallowingDifficulty) {
+      priorityFlags.push('病人回報吞嚥困難，請確認是否已影響喝水、進食或服藥。')
+      followUpItems.push('確認吞嚥困難的程度、是否能安全喝水與進食，以及是否因疼痛或吞嚥困難而減少服藥。')
+    }
+    if (extra.foodIntake === 'none') {
+      priorityFlags.push('病人回報今日幾乎無法進食，請優先確認原因、持續時間與水分攝取。')
+      followUpItems.push('確認無法進食的原因、持續多久、是否仍能喝水，以及是否需要依個別照護計畫進一步聯繫醫療團隊。')
+    }
+    if (extra.urineReduced) {
+      priorityFlags.push('病人回報尿量減少，請結合飲水量、嘔吐、腹瀉及頭暈情形評估。')
+      followUpItems.push('核對近期飲水量、尿量變化、尿液顏色，以及是否伴隨頭暈、口乾、嘔吐或腹瀉。')
+    }
+    if (extra.bruising) {
+      priorityFlags.push('病人回報有不明瘀青，請確認部位、數量、是否擴大及是否伴隨其他出血。')
+      followUpItems.push('確認瘀青的部位、數量、大小、出現時間、是否增加，以及是否另有流鼻血、牙齦出血、血便或血尿。')
+    }
+    if (extra.chills) {
+      priorityFlags.push('病人回報畏寒／發冷，即使目前未達 38°C，也應確認體溫變化及其他感染相關症狀。')
+      followUpItems.push('確認畏寒是否伴隨發燒、咳嗽、喉嚨痛、腹瀉、排尿疼痛或導管部位紅腫。')
+    }
+    if (extra.mouthSores) {
+      priorityFlags.push('病人回報口腔潰瘍，請確認疼痛程度及是否妨礙進食、飲水。')
+      followUpItems.push('確認口腔潰瘍位置、疼痛、是否影響吞嚥與水分攝取，以及目前口腔照護方式。')
+    }
   }
 
-  if (findings.length === 0) {
-    return '目前沒有符合此系統警示條件的症狀項目，仍請護理師依病人整體狀況進行評估。'
+  const infectionNotes = [
+    ['咳嗽：有', '咳嗽'],
+    ['喉嚨痛：有', '喉嚨痛'],
+    ['排尿疼痛：有', '排尿疼痛'],
+    ['導管／注射部位紅腫：有', '導管／注射部位紅腫'],
+    ['皮膚紅疹：有', '皮膚紅疹'],
+  ] as const
+  const infectionFindings = infectionNotes
+    .filter(([keyword]) => hasNote(note, keyword))
+    .map(([, label]) => label)
+  if (infectionFindings.length > 0) {
+    priorityFlags.push(`病人補充資料提及${infectionFindings.join('、')}，屬需確認的感染相關症狀；請結合體溫、治療時程及其他症狀評估。`)
+    followUpItems.push(`釐清${infectionFindings.join('、')}的開始時間、是否惡化、是否有發燒或畏寒，並依治療團隊的感染通報指示處理。`)
   }
 
-  return findings.join('；') + '。請護理師優先確認病人狀況。'
+  if (hasNote(note, '非預期體重下降：病人自述有')) {
+    priorityFlags.push('病人自述有非預期體重下降，建議核對近期實際體重紀錄、變化幅度及攝取情況。')
+    followUpItems.push('核對近期體重、測量日期及過去體重，確認變化幅度、食慾與進食量；不要只根據單次自述判定體重驟降。')
+  }
+  if (hasNote(note, '止吐藥使用後仍未改善')) {
+    priorityFlags.push('病人補充資料顯示止吐藥使用後症狀仍未改善，請確認用藥方式、服用時間及後續處置。')
+    followUpItems.push('核對止吐藥名稱、使用時間、是否依醫囑服用及效果；請勿由系統摘要自行調整藥物或劑量。')
+  }
+  if (hasNote(note, '日常活動能力明顯下降')) {
+    priorityFlags.push('病人日常活動能力可能明顯下降，建議確認行走安全、跌倒風險及是否需要他人協助。')
+    followUpItems.push('確認病人是否能自行起身、行走、如廁及進食，是否近期跌倒或需要家人協助。')
+  }
+  if (hasNote(note, '腹痛：有')) {
+    priorityFlags.push(`病人回報腹痛（${getNoteSegment(note, '腹痛：有')}），請確認疼痛位置、程度及是否伴隨腹瀉或血便。`)
+    followUpItems.push('釐清腹痛位置、程度、開始時間、是否持續，以及是否合併腹瀉、血便、嘔吐或發燒。')
+  }
+
+  const appetiteLabels: Record<string, string> = { normal: '正常', reduced: '下降', poor: '很差' }
+  const foodLabels: Record<string, string> = { normal: '正常', half: '約平常一半', little: '少量', none: '幾乎無法進食' }
+  const observationGroups: Array<{ title: string; items: string[] }> = [
+    { title: '腸胃與口腔', items: [] },
+    { title: '飲食、水分與排尿', items: [] },
+    { title: '感染、出血與其他身體觀察', items: [] },
+    { title: '活動與生活功能', items: [] },
+  ]
+
+  if (extra) {
+    if (Number(extra.vomitingCount) > 0) observationGroups[0]!.items.push(`嘔吐 ${extra.vomitingCount} 次`)
+    if (Number(extra.diarrheaCount) > 0) {
+      observationGroups[0]!.items.push(`腹瀉 ${extra.diarrheaCount} 次`)
+      const stoolLine = getNoteSegment(note, '糞便')
+      if (stoolLine) observationGroups[0]!.items.push(stoolLine)
+    }
+    if (extra.constipation) observationGroups[0]!.items.push('有便祕')
+    if (extra.mouthSores) observationGroups[0]!.items.push('有口腔潰瘍')
+    if (extra.swallowingDifficulty) observationGroups[0]!.items.push('有吞嚥困難')
+    const abdominalPainLine = getNoteSegment(note, '腹痛：有')
+    if (abdominalPainLine) observationGroups[0]!.items.push(abdominalPainLine)
+    if (hasNote(note, '口乾：有')) observationGroups[0]!.items.push('補充資料提及口乾')
+    if (hasNote(note, '味覺改變：有')) observationGroups[0]!.items.push('補充資料提及味覺改變')
+
+    if (extra.appetite) observationGroups[1]!.items.push(`食慾：${appetiteLabels[extra.appetite] || extra.appetite}`)
+    if (extra.foodIntake) observationGroups[1]!.items.push(`進食量：${foodLabels[extra.foodIntake] || extra.foodIntake}`)
+    if (typeof extra.fluidIntakeMl === 'number' && Number.isFinite(extra.fluidIntakeMl)) {
+      observationGroups[1]!.items.push(
+        extra.fluidIntakeMl === 0
+          ? '飲水量欄位：0 ml（請向病人核對是否為實際飲水量或未填寫）'
+          : `病人填寫飲水量：${extra.fluidIntakeMl} ml（請依個別飲水限制及醫囑解讀）`,
+      )
+    }
+    if (extra.urineReduced) observationGroups[1]!.items.push('尿量減少')
+    if (hasNote(note, '頭暈：有')) observationGroups[1]!.items.push('補充資料提及頭暈')
+    if (hasNote(note, '尿液顏色較深：有')) observationGroups[1]!.items.push('補充資料提及尿液顏色較深')
+    if (hasNote(note, '今日體重：')) {
+      const weightLine = getNoteSegment(note, '今日體重：')
+      if (weightLine) observationGroups[1]!.items.push(weightLine)
+    }
+
+    if (extra.chills) observationGroups[2]!.items.push('畏寒／發冷')
+    if (extra.bruising) observationGroups[2]!.items.push('不明瘀青')
+    if (extra.shortnessOfBreath) observationGroups[2]!.items.push('呼吸困難')
+    if (hasNote(note, '咳嗽：有')) observationGroups[2]!.items.push('咳嗽')
+    if (hasNote(note, '喉嚨痛：有')) observationGroups[2]!.items.push('喉嚨痛')
+    if (hasNote(note, '排尿疼痛：有')) observationGroups[2]!.items.push('排尿疼痛')
+    if (hasNote(note, '導管／注射部位紅腫：有')) observationGroups[2]!.items.push('導管／注射部位紅腫')
+    if (hasNote(note, '皮膚紅疹：有')) observationGroups[2]!.items.push('皮膚紅疹')
+    if (hasNote(note, '血便：有')) observationGroups[2]!.items.push('血便')
+    if (hasNote(note, '血尿：有')) observationGroups[2]!.items.push('血尿')
+    if (hasNote(note, '胸痛：有')) observationGroups[2]!.items.push('胸痛')
+
+    if (hasNote(note, '日常活動：活動量減少')) observationGroups[3]!.items.push('活動量減少')
+    if (hasNote(note, '部分日常活動需要協助')) observationGroups[3]!.items.push('部分日常活動需要協助')
+    if (hasNote(note, '大多時間臥床')) observationGroups[3]!.items.push('大多時間臥床')
+  }
+
+  if (followUpItems.length === 0) {
+    followUpItems.push('與病人確認目前症狀是否已改善、是否有新增不適，以及是否與前次回報不同。')
+    followUpItems.push('確認病人是否依個別照護計畫服藥、飲食與活動，必要時協助聯繫治療團隊。')
+  }
+  followUpItems.push('釐清症狀發生時間、持續時間及與最近一次化療日期的關係，並比較前次回報。')
+  followUpItems.push('確認是否已與醫療團隊聯繫、是否已完成電話追蹤；將實際評估、處置與追蹤計畫寫入照護紀錄。')
+
+  return {
+    redFlags,
+    priorityFlags: [...new Set(priorityFlags)],
+    coreSymptoms,
+    observationGroups: observationGroups
+      .map(group => ({ ...group, items: [...new Set(group.items)] }))
+      .filter(group => group.items.length > 0),
+    followUpItems: [...new Set(followUpItems)],
+    noteText: note,
+    hasAdditionalData: Boolean(extra),
+    riskLabel: riskText(item.riskLevel),
+    statusLabel: statusText(item.status),
+  }
 })
+
 // 取得風險中文
 function riskText(risk: string) {
   const map: Record<string, string> = {
@@ -830,6 +1110,7 @@ function statusText(status: string) {
     unread: '未處理',
     read: '已讀',
     replied: '已回覆',
+    processed: '已處理',
   }
 
   return map[status] || '未知'
@@ -882,10 +1163,22 @@ function closeReport() {
 // 更新狀態
 async function changeStatus(
   reportId: string,
-  status: 'read' | 'replied'
+  status: 'read' | 'replied' | 'processed'
 ) {
   try {
+    // 更新 Firestore 中的回報狀態
     await updateReportStatus(reportId, status)
+
+    // 重新載入回報，確保畫面與資料庫一致
+    await loadDashboard()
+
+    // 標記已處理後，關閉目前詳細視窗
+    // 讓該筆回報從預設清單中消失
+    if (status === 'processed') {
+      selectedReport.value = null
+      resetCareRecordForm()
+    }
+
   } catch (error) {
     console.error('狀態更新失敗：', error)
 
@@ -1343,6 +1636,7 @@ onMounted(async () => {
             <option value="unread">未處理</option>
             <option value="read">已讀</option>
             <option value="replied">已回覆</option>
+            <option value="processed">已處理</option>
           </select>
 
         </div>
@@ -1423,6 +1717,11 @@ onMounted(async () => {
               </span>
             </div>
 
+            <div v-if="getReportAttentionHints(item).length > 0" class="report-attention">
+              <strong>補充觀察：</strong>
+              <span v-for="hint in getReportAttentionHints(item)" :key="hint">{{ hint }}</span>
+            </div>
+
             <div class="card-footer">
               <span>點擊查看詳細內容</span>
               <span>→</span>
@@ -1466,15 +1765,91 @@ onMounted(async () => {
           <p class="detail-time">
             回報時間：{{ formatDate(selectedItem.createdAt) }}
           </p>
-          <!-- 自動照護摘要 -->
-          <section class="clinical-summary">
+          <!-- 加強版系統照護摘要 -->
+          <section v-if="clinicalSummary" class="clinical-summary">
             <div class="summary-heading">
               <span>✦</span>
               <strong>系統照護摘要</strong>
+              <span class="summary-subtitle">本次回報重點整理</span>
             </div>
 
-            <p>{{ clinicalSummary }}</p>
+            <div class="summary-context">
+              <span>系統風險分級：<strong>{{ clinicalSummary.riskLabel }}</strong></span>
+              <span>回報處理狀態：<strong>{{ clinicalSummary.statusLabel }}</strong></span>
+              <span>回報時間：<strong>{{ formatDate(selectedItem.createdAt) }}</strong></span>
+            </div>
+            <p class="summary-context-note">紅黃綠分級依目前系統已儲存的條件呈現；補充觀察中的重要症狀會另行列出，不會由本摘要擅自改寫資料庫風險分級。</p>
+            <NuxtLink :to="{
+              path: '/nurse/messages',
+              query: { patientId: selectedItem.patientId, reportId: selectedItem.id }
+            }" class="summary-message-link">
+              前往訊息頁面，發送關懷訊息 →
+            </NuxtLink>
+
+            <div v-if="clinicalSummary.redFlags.length > 0" class="summary-alert summary-alert-critical">
+              <strong>⚠ 立即確認的安全警訊</strong>
+              <div v-for="(flag, index) in clinicalSummary.redFlags" :key="`red-${index}`" class="summary-flag">
+                <b>{{ flag.title }}</b>
+                <p>{{ flag.detail }}</p>
+              </div>
+            </div>
+            <div v-else class="summary-alert summary-alert-neutral">
+              <strong>本筆資料未觸發目前列出的紅線警示</strong>
+              <p>這不代表已排除感染、出血或其他急症；仍須結合病人主訴、臨床檢查及醫療團隊指示判斷。</p>
+            </div>
+
+            <div v-if="clinicalSummary.priorityFlags.length > 0" class="summary-priority">
+              <h4>護理師建議優先確認</h4>
+              <ul>
+                <li v-for="(flag, index) in clinicalSummary.priorityFlags" :key="`priority-${index}`">{{ flag }}</li>
+              </ul>
+            </div>
+
+            <div class="summary-core-section">
+              <h4>本次主要症狀分數</h4>
+              <div class="summary-score-grid">
+                <div v-for="symptom in clinicalSummary.coreSymptoms" :key="symptom.key" class="summary-score-card"
+                  :class="{ 'score-high': symptom.value >= 4 }">
+                  <span>{{ symptom.label }}</span>
+                  <strong>{{ symptom.value }}<small>/5</small></strong>
+                  <div class="score-track"><i
+                      :style="{ width: `${Math.max(0, Math.min(5, symptom.value)) * 20}%` }"></i></div>
+                  <small>{{ symptom.value >= 4 ? '分數偏高，請確認生活影響' : symptom.value >= 3 ? '中度，持續追蹤' : '低分回報' }}</small>
+                </div>
+              </div>
+            </div>
+
+            <div class="summary-observations">
+              <h4>其他身體狀況與生活觀察</h4>
+              <div v-if="!clinicalSummary.hasAdditionalData" class="summary-missing">
+                這筆回報未包含新版補充觀察欄位，可能是較早期紀錄；請勿將未記錄視為沒有症狀。</div>
+              <div v-else-if="clinicalSummary.observationGroups.length === 0" class="summary-missing">
+                補充觀察欄位沒有其他異常勾選；仍請查看下方原始補充紀錄。</div>
+              <div v-for="group in clinicalSummary.observationGroups" :key="group.title"
+                class="summary-observation-group">
+                <strong>{{ group.title }}</strong>
+                <div class="observation-tags">
+                  <span v-for="entry in group.items" :key="entry">{{ entry }}</span>
+                </div>
+              </div>
+            </div>
+
+            <div v-if="clinicalSummary.noteText" class="summary-raw-notes">
+              <h4>病人補充／系統保存的觀察文字</h4>
+              <pre>{{ clinicalSummary.noteText }}</pre>
+            </div>
+
+            <div class="summary-next-steps">
+              <h4>建議護理師確認方向</h4>
+              <ul>
+                <li v-for="(step, index) in clinicalSummary.followUpItems" :key="`follow-${index}`">{{ step }}</li>
+              </ul>
+            </div>
+
+            <p class="summary-disclaimer">此摘要僅依病人自行填寫的資料進行規則式整理，不是 AI
+              診斷或經臨床驗證的風險預測。系統未取得血球計數、ANC、血小板等檢驗值，不能據此判定中性球低下或出血風險；須由醫療人員整合評估。</p>
           </section>
+
           <h3>症狀評估</h3>
 
           <div class="detail-grid">
@@ -1729,26 +2104,28 @@ onMounted(async () => {
 
 
           <h3>處理狀態</h3>
-          <!-- 前往訊息頁面 -->
-          <NuxtLink :to="{
-            path: '/nurse/messages',
-            query: {
-              patientId: selectedItem.patientId,
-              reportId: selectedItem.id
-            }
-          }" class="open-message-link">
-            前往病人訊息頁面 →
-          </NuxtLink>
+
           <div class="status-actions">
 
-            <button class="action-button read-button" :disabled="selectedItem.status === 'read'"
-              @click="changeStatus(selectedItem.id, 'read')">
+            <button class="action-button read-button" :disabled="selectedItem.status === 'read' ||
+              selectedItem.status === 'processed'
+              " @click="changeStatus(selectedItem.id, 'read')">
               標記已讀
             </button>
 
-            <button class="action-button replied-button" :disabled="selectedItem.status === 'replied'"
-              @click="changeStatus(selectedItem.id, 'replied')">
+            <button class="action-button replied-button" :disabled="selectedItem.status === 'replied' ||
+              selectedItem.status === 'processed'
+              " @click="changeStatus(selectedItem.id, 'replied')">
               標記已回覆
+            </button>
+
+            <button class="action-button processed-button" :disabled="selectedItem.status === 'processed'"
+              @click="changeStatus(selectedItem.id, 'processed')">
+              {{
+                selectedItem.status === 'processed'
+                  ? '已處理完成'
+              : '標記已處理'
+              }}
             </button>
 
           </div>
@@ -2141,6 +2518,28 @@ onMounted(async () => {
   font-size: 12px;
 }
 
+.report-attention {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  color: #806b42;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.report-attention strong {
+  color: #8b6d31;
+}
+
+.report-attention span {
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: #fff8e9;
+  border: 1px solid #f0e3c8;
+}
+
 .card-footer {
   display: flex;
   justify-content: space-between;
@@ -2360,6 +2759,19 @@ onMounted(async () => {
 }
 
 @media (max-width: 600px) {
+  .summary-context {
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .summary-score-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .report-attention {
+    align-items: flex-start;
+  }
+
   .topbar {
     padding: 0 15px;
   }
@@ -2448,6 +2860,245 @@ onMounted(async () => {
   color: #53677f;
   font-size: 13px;
   line-height: 1.8;
+}
+
+.summary-subtitle {
+  margin-left: auto;
+  color: #92a0b2;
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.summary-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 15px;
+  padding: 11px 12px;
+  border-radius: 9px;
+  background: #fff;
+  border: 1px solid #e3eaf1;
+  color: #7d8a9b;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.summary-context strong {
+  color: #455a72;
+  font-weight: 700;
+}
+
+.summary-context-note {
+  margin: 8px 0 0 !important;
+  color: #8c98a8 !important;
+  font-size: 10px !important;
+  line-height: 1.7 !important;
+}
+
+.summary-message-link {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 10px;
+  padding: 9px 12px;
+  border: 1px solid #d5e2ef;
+  border-radius: 8px;
+  background: #fff;
+  color: #527ba8;
+  text-decoration: none;
+  font-size: 12px;
+  transition: 0.15s;
+}
+
+.summary-message-link:hover {
+  background: #edf4fb;
+}
+
+.summary-alert {
+  border-radius: 10px;
+  padding: 14px;
+  margin: 12px 0;
+  font-size: 13px;
+  line-height: 1.75;
+}
+
+.summary-alert-critical {
+  color: #a83e37;
+  background: #fff0ed;
+  border: 1px solid #f0c8c2;
+}
+
+.summary-alert-neutral {
+  color: #586b80;
+  background: #fff;
+  border: 1px solid #e2e9f0;
+}
+
+.summary-alert p {
+  margin: 5px 0 0 !important;
+  font-size: 12px !important;
+}
+
+.summary-flag {
+  padding-top: 8px;
+  margin-top: 8px;
+  border-top: 1px solid rgba(190, 80, 70, 0.16);
+}
+
+.summary-flag p {
+  margin: 3px 0 0 !important;
+}
+
+.summary-priority,
+.summary-observations,
+.summary-core-section,
+.summary-next-steps,
+.summary-raw-notes {
+  margin-top: 17px;
+  padding-top: 15px;
+  border-top: 1px solid #e1e9f1;
+}
+
+.clinical-summary h4 {
+  margin: 0 0 10px;
+  color: #43556c;
+  font-size: 13px;
+}
+
+.summary-priority ul,
+.summary-next-steps ul {
+  padding-left: 20px;
+  margin: 0;
+}
+
+.summary-priority li,
+.summary-next-steps li {
+  color: #53677f;
+  font-size: 12px;
+  line-height: 1.8;
+  margin: 3px 0;
+}
+
+.summary-score-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.summary-score-card {
+  min-width: 0;
+  padding: 11px;
+  background: #fff;
+  border: 1px solid #e5ebf2;
+  border-radius: 9px;
+}
+
+.summary-score-card>span {
+  display: block;
+  font-size: 11px;
+  color: #8794a5;
+}
+
+.summary-score-card>strong {
+  display: block;
+  font-size: 20px;
+  color: #43556c;
+  margin: 5px 0 8px;
+}
+
+.summary-score-card>strong small {
+  color: #9aa5b4;
+  font-size: 10px;
+}
+
+.summary-score-card>small {
+  display: block;
+  color: #9aa5b4;
+  font-size: 10px;
+  margin-top: 6px;
+  line-height: 1.4;
+}
+
+.summary-score-card.score-high {
+  border-color: #ebc3bd;
+  background: #fff8f6;
+}
+
+.summary-score-card.score-high>strong {
+  color: #c75248;
+}
+
+.score-track {
+  height: 8px;
+  width: 100%;
+  background: #edf0f4;
+  border-radius: 20px;
+  overflow: hidden;
+}
+
+.score-track i {
+  display: block;
+  height: 100%;
+  background: #85a8ce;
+  border-radius: inherit;
+}
+
+.score-high .score-track i {
+  background: #d96d63;
+}
+
+.summary-observation-group {
+  margin-top: 10px;
+}
+
+.summary-observation-group>strong {
+  display: block;
+  color: #718198;
+  font-size: 11px;
+  margin-bottom: 7px;
+}
+
+.observation-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.observation-tags span {
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: #fff;
+  border: 1px solid #e4eaf0;
+  color: #53677f;
+  font-size: 11px;
+}
+
+.summary-missing {
+  padding: 11px;
+  background: #fff;
+  border-radius: 8px;
+  color: #8996a6;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.summary-raw-notes pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+  padding: 12px;
+  background: #fff;
+  border: 1px solid #e5ebf2;
+  border-radius: 8px;
+  color: #53677f;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.summary-disclaimer {
+  color: #8996a6 !important;
+  font-size: 10px !important;
+  line-height: 1.7 !important;
+  margin: 16px 0 0 !important;
 }
 
 /* 前往病人訊息頁面 */
@@ -3258,4 +3909,27 @@ onMounted(async () => {
     width: 100%;
   }
 }
+/* 已處理狀態標籤 */
+.status-processed {
+  background: #edf3f0;
+  color: #477b65;
+}
+
+/* 標記已處理按鈕 */
+.processed-button {
+  border: 1px solid #cfe1d4;
+  background: #edf8f1;
+  color: #468b64;
+}
+
+.processed-button:hover:not(:disabled) {
+  background: #dcefe2;
+  border-color: #a9cfb5;
+}
+
+.processed-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 </style>
