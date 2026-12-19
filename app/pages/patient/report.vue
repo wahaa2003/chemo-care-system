@@ -4,16 +4,16 @@ import type {
   SymptomKey,
   SymptomDetailEntry,
   ClinicalObservation,
-  StoolConsistency,
-  AntiemeticEffect,
-  DailyActivityImpact,
 } from '~/composables/useSymptoms'
 
 definePageMeta({ middleware: 'auth' })
 
 const { profile } = useAuth()
 const { submitReport, isSubmitting } = useSymptoms()
-
+// 模擬護理師聯絡電話，請替換成自己的手機號碼
+const nursePhoneNumber = '0905151705'
+// 畫面顯示用的示範號碼；實際撥號仍使用上方 nursePhoneNumber。
+const nursePhoneDisplay = '0987654321'
 const scores = ref<Record<SymptomKey, number>>({
   pain: 1,
   fatigue: 1,
@@ -136,23 +136,24 @@ const errorMessage = ref('')
 const successMessage = ref('')
 const submitted = ref(false)
 
-// 只有成功送出且護理師端判定為紅燈時，才顯示緊急警報
+// 成功送出後，依紅燈或呼吸／胸痛警訊決定是否顯示緊急警報
 const submittedRiskLevel = ref<'red' | 'yellow' | 'green' | null>(null)
 const showCriticalAlert = ref(false)
 
-// 出血證據：一般出血、血便、血尿，以及不明原因瘀青或紫斑
-const hasBleedingEvidence = computed(() => {
+// 會併入原有紅燈判斷的出血警訊：活動性出血、血便或血尿。
+// 不明原因瘀青另列個別提醒，不直接等同大量或持續出血。
+const hasUrgentBleedingEvidence = computed(() => {
   return (
     bleeding.value ||
     clinicalObservations.value.bloodyStool ||
-    clinicalObservations.value.bloodInUrine ||
-    additionalSymptoms.value.bruising
+    clinicalObservations.value.bloodInUrine
   )
 })
 
-// 紅色緊急警示：體溫達 38°C 或以上，或有出血傾向
+
+// 紅色緊急警示：體溫達 38°C 或以上，或有活動性出血／血便／血尿。
 const hasCriticalWarning = computed(() => {
-  return temperature.value >= 38 || hasBleedingEvidence.value
+  return temperature.value >= 38 || hasUrgentBleedingEvidence.value
 })
 
 // 呼吸困難或胸痛：另外顯示緊急警示
@@ -233,6 +234,473 @@ const hasClinicalAttentionWarning = computed(() => {
     hasTreatmentFailureWarning.value ||
     hasActivityDeclineWarning.value
   )
+})
+
+type AdvicePriority = 'urgent' | 'contact' | 'observe'
+
+interface IndividualRecommendation {
+  id: string
+  title: string
+  priority: AdvicePriority
+  condition: string
+  actions: string[]
+}
+
+// 避免處置卡片再次顯示與標題相同的描述，例如「疲倦自評 3/5」。
+function shouldShowRecommendationCondition(item: IndividualRecommendation) {
+  const condition = item.condition.trim().replace(/[。！!，,：:；;\s]/g, '')
+  const title = item.title.trim().replace(/[。！!，,：:；;\s]/g, '')
+  const titleBase: string = title.replace(/[｜|].*$/, '')
+
+  if (!condition || condition === title || condition === titleBase) return false
+  if (condition.startsWith(titleBase) && /自評\d+(\.\d+)?\/5$/.test(condition.slice(titleBase.length))) return false
+  if (item.id === 'urine-reduced' && condition === '尿量比平常明顯減少') return false
+  return true
+}
+
+// 根據每個已填寫的項目產生個別處置；沒有觸發條件的項目不會顯示。
+const individualRecommendations = computed<IndividualRecommendation[]>(() => {
+  const items: IndividualRecommendation[] = []
+
+  function add(
+    id: string,
+    title: string,
+    priority: AdvicePriority,
+    condition: string,
+    actions: string[],
+  ) {
+    items.push({ id, title, priority, condition, actions })
+  }
+
+  // 體溫：38°C 為目前系統紅燈門檻；37.5°C 僅作為接近提醒值，不代表發燒診斷。
+  if (temperature.value >= 38) {
+    add('fever', '體溫偏高／發燒警訊', 'urgent', `本次填寫體溫：${temperature.value.toFixed(1)}°C。`, [
+      '立即依照治療團隊提供的發燒處理流程聯絡治療團隊，並接受其安排的醫療評估。',
+      '不要自行服用退燒藥來掩蓋發燒；先詢問治療團隊。',
+      '若合併意識改變、昏厥、呼吸困難或快速惡化，立即撥打 119，不要等待線上訊息回覆。',
+    ])
+  } else if (temperature.value >= 37.5) {
+    add('temperature-near-threshold', '體溫稍高，請留意', 'observe', `目前測量體溫：${temperature.value.toFixed(1)}°C。`, [
+      '先休息，並依照治療團隊提供的方式與時間再次測量體溫，記錄測量時間及變化。',
+      '若體溫達到治療團隊交代的發燒標準，或同時出現畏寒、發抖等感染症狀，請立即聯絡治療團隊。',
+      '若不確定目前體溫是否需要處理，請依照出院衛教單或聯絡治療團隊確認。',
+    ])
+  }
+
+  if (bleeding.value) {
+    add('active-bleeding', '出血情況', 'urgent', '鼻血、牙齦出血或其他出血', [
+      '立即聯絡治療團隊，說明出血部位、開始時間、持續多久及是否已停止。',
+      '若出血持續不止、出血量多，或伴隨頭暈、昏厥、意識改變，立即尋求急診或撥打 119。',
+      '未經醫療團隊確認前，不要自行新增阿斯匹靈、布洛芬等可能影響出血的藥物。',
+    ])
+  }
+
+  if (clinicalObservations.value.bloodyStool) {
+    add('bloody-stool', '血便／糞便帶血', 'urgent', '血便或糞便帶血／黏液', [
+      '請立即聯絡治療團隊，告知糞便顏色、出血量、發生次數及是否伴隨腹痛。',
+      '若出血量多、糞便呈黑色且伴隨虛弱／頭暈，或出現昏厥，立即就醫或撥打 119。',
+    ])
+  }
+
+  if (clinicalObservations.value.bloodInUrine) {
+    add('blood-in-urine', '血尿', 'urgent', '血尿', [
+      '請立即聯絡治療團隊，說明尿液顏色、出現時間及是否伴隨排尿疼痛。',
+      '若同時有大量出血、血塊、無法排尿、劇烈疼痛或明顯頭暈，立即尋求急診評估。',
+    ])
+  }
+
+  if (additionalSymptoms.value.bruising) {
+    add('bruising', '不明原因瘀青或紫斑', 'contact', '不明原因瘀青或紫斑', [
+      '儘快聯絡治療團隊，告知瘀青位置、大小、數量，以及是否持續增加。',
+      '可記錄或拍照追蹤變化；避免碰撞及使用尖銳物品時受傷。',
+      '若同時有鼻血、牙齦出血、血尿、血便或持續出血，請依出血警訊立即處理。',
+    ])
+  }
+
+  if (additionalSymptoms.value.shortnessOfBreath) {
+    add('shortness-of-breath', '呼吸困難／喘不過氣', 'urgent', '呼吸困難或喘不過氣', [
+      '請立即尋求緊急醫療協助，不要等待線上訊息回覆。',
+      '若目前正在呼吸困難、症狀突然發生或快速惡化，請立即撥打 119。',
+    ])
+  }
+
+  if (clinicalObservations.value.chestPain) {
+    add('chest-pain', '胸痛／胸口壓迫感', 'urgent', '胸痛或胸口壓迫感', [
+      '請立即尋求緊急醫療評估，不要等待線上訊息回覆。',
+      '若胸痛正在發生、突然加劇，或合併呼吸困難、冒冷汗、昏厥，立即撥打 119。',
+    ])
+  }
+
+  // 感染相關項目分開列出，避免只顯示一段籠統的「感染提醒」。
+  if (additionalSymptoms.value.chills) {
+    add('chills', '畏寒／發抖', 'contact', '畏寒或發抖', [
+      '化療期間畏寒可能是感染警訊；請依治療團隊交代的聯絡方式儘速聯絡，不要只等待體溫升高。',
+      '測量並記錄體溫；若達到個人發燒門檻，依發燒流程立即處理。',
+    ])
+  }
+
+  if (clinicalObservations.value.cough) {
+    add('cough', '咳嗽', 'contact', '咳嗽', [
+      '若為新出現或持續的咳嗽，請儘速告知治療團隊，並觀察是否合併發燒、畏寒或呼吸困難。',
+      '若出現呼吸困難或胸痛，立即尋求緊急醫療協助。',
+    ])
+  }
+
+  if (clinicalObservations.value.soreThroat) {
+    add('sore-throat', '喉嚨痛', 'contact', '喉嚨痛', [
+      '請儘速告知治療團隊，尤其是新出現、持續或逐漸加重時。',
+      '若同時有發燒、畏寒或吞嚥困難，請立即依個人照護指示聯絡。',
+    ])
+  }
+
+  if (clinicalObservations.value.painfulUrination) {
+    add('painful-urination', '排尿疼痛', 'contact', '排尿疼痛', [
+      '請儘速聯絡治療團隊，告知症狀開始時間及是否伴隨頻尿、血尿或發燒。',
+      '若合併發燒、畏寒或血尿，請依治療團隊的感染／出血指示立即處理。',
+    ])
+  }
+
+  if (clinicalObservations.value.catheterSiteRedness) {
+    add('catheter-redness', '導管／注射部位紅腫', 'contact', '導管或注射部位紅腫', [
+      '請儘速聯絡治療團隊，描述紅腫位置、範圍、是否疼痛、發熱或有分泌物。',
+      '不要自行拔除、擠壓或塗抹未經醫療團隊指示的藥物。',
+    ])
+  }
+
+  if (clinicalObservations.value.skinRash) {
+    add('skin-rash', '新出現皮膚紅疹', 'contact', '新出現的皮膚紅疹', [
+      '請記錄紅疹位置、範圍、開始時間及是否擴大，並儘速告知治療團隊。',
+      '若合併呼吸困難、嘴唇／舌頭腫脹、暈厥或快速惡化，立即撥打 119。',
+    ])
+  }
+
+  // 四項主要症狀依 2、3、4、5 分各自提供不同措施。
+  // 1 分代表幾乎沒有症狀，因此不額外產生提醒卡，避免顯示不必要內容。
+  const painScore = scores.value.pain
+  if (painScore >= 2) {
+    const description = buildDescription('pain')
+    const actions = painScore === 2
+      ? [
+          '先觀察疼痛是否只在特定時間或活動時出現，並記錄位置與持續時間。',
+          '可先休息、調整姿勢，避免已知會誘發疼痛的動作；依照原有照護計畫處理。',
+          '若疼痛持續、逐漸加重或出現新的疼痛部位，請告知護理師。',
+        ]
+      : painScore === 3
+        ? [
+            '記錄疼痛出現的時間、持續多久，以及休息或活動後的變化。',
+            '安排休息並調整容易引起疼痛的活動；若已影響睡眠、進食或日常活動，請聯絡護理師。',
+            '依照醫療團隊原先提供的疼痛處理方式使用藥物，不要自行增加劑量。',
+          ]
+        : painScore === 4
+          ? [
+              '疼痛程度已高，請儘速聯絡治療團隊，說明疼痛位置、型態、持續時間及對生活的影響。',
+              '依照既有醫囑使用止痛藥；若效果不佳或副作用明顯，告知治療團隊，不要自行加量或混用藥物。',
+              '若疼痛突然劇烈、合併胸痛、呼吸困難或昏厥，立即尋求緊急醫療協助。',
+            ]
+          : [
+              '疼痛非常嚴重，請立即聯絡治療團隊，說明疼痛程度、位置及是否快速惡化，並依指示接受評估。',
+              '請家人協助聯絡及日常活動；依照原有醫囑用藥，不要自行增加劑量或混用止痛藥。',
+              '若疼痛突然劇烈或合併胸痛、呼吸困難、昏厥、意識改變，立即撥打 119。',
+            ]
+
+    add(
+      'pain-score',
+      `疼痛｜${painScore}/5`,
+      painScore >= 4 ? 'contact' : 'observe',
+      description || `疼痛自評 ${painScore}/5`,
+      actions,
+    )
+  }
+
+  const fatigueScore = scores.value.fatigue
+  if (fatigueScore >= 2) {
+    const description = buildDescription('fatigue')
+    const actions = fatigueScore === 2
+      ? [
+          '將一天中的事情分段完成，感到疲倦時安排短暫休息。',
+          '優先安排重要活動，避免一次做太多事；在體力許可及醫療團隊允許下維持輕度活動。',
+          '若疲倦持續增加或開始影響日常生活，請告知護理師。',
+        ]
+      : fatigueScore === 3
+        ? [
+            '把較重要的活動安排在精神較好的時段，活動中穿插休息，必要時請家人分擔工作。',
+            '記錄疲倦在休息或睡眠後是否改善，以及是否影響洗澡、走路、吃飯等日常活動。',
+            '若休息後仍未改善、持續加重或影響日常活動，請聯絡治療團隊評估原因。',
+          ]
+        : fatigueScore === 4
+          ? [
+              '疲倦程度已高，請儘速聯絡治療團隊，尤其是休息後仍很疲倦或已難以完成平常活動時。',
+              '暫時減少非必要活動，請家人協助家務及外出；避免勉強運動或獨自進行容易跌倒的活動。',
+              '若同時出現發燒、呼吸困難、胸痛、昏厥或突然明顯虛弱，立即尋求緊急醫療協助。',
+            ]
+          : [
+              '疲倦非常嚴重，請立即聯絡治療團隊，說明何時開始、休息後是否改善，以及目前能否自行起身和照顧自己。',
+              '請家人協助必要活動，避免獨自外出、上下樓梯或操作可能造成受傷的設備。',
+              '若出現意識改變、昏厥、休息時呼吸困難或胸痛，立即撥打 119。',
+            ]
+
+    add(
+      'fatigue-score',
+      `疲倦｜${fatigueScore}/5`,
+      fatigueScore >= 4 ? 'contact' : 'observe',
+      description || `疲倦自評 ${fatigueScore}/5`,
+      actions,
+    )
+  }
+
+  const nauseaScore = scores.value.nausea
+  if (nauseaScore >= 2) {
+    const description = buildDescription('nausea')
+    const actions = nauseaScore === 2
+      ? [
+          '少量多餐，選擇較清淡、容易入口的食物，避開油膩、辛辣或容易引起不適的氣味。',
+          '記錄容易噁心的食物、氣味與時間，飯後可先保持坐姿或上半身稍微抬高休息。',
+          '若症狀持續或開始影響進食，請告知護理師。',
+        ]
+      : nauseaScore === 3
+        ? [
+            '將食物分成少量多餐，記錄進食量、噁心發生時間及是否有嘔吐。',
+            '若有醫師開立止吐藥，依處方與指定時間使用；不要自行增加劑量或另服成藥。',
+            '若噁心已影響正常進食、飲水，或症狀持續加重，請聯絡治療團隊。',
+          ]
+        : nauseaScore === 4
+          ? [
+              '噁心程度已高，請儘速聯絡治療團隊，評估止吐藥及目前照護方式是否需要調整。',
+              '止吐藥依醫囑使用，不要自行增加劑量、縮短服藥間隔或搭配其他藥物。',
+              '若持續嘔吐、無法保留液體、尿量減少或明顯頭暈，請立即聯絡醫療團隊尋求評估。',
+            ]
+          : [
+              '噁心非常嚴重，請立即聯絡治療團隊，說明是否持續嘔吐、能否進食飲水，以及止吐藥使用情況。',
+              '不要勉強大量進食或飲水；液體補充方式依個人飲水限制及治療團隊指示。',
+              '若無法保留液體、快昏倒、意識改變或尿量顯著減少，立即尋求緊急醫療評估。',
+            ]
+
+    add(
+      'nausea-score',
+      `噁心｜${nauseaScore}/5`,
+      nauseaScore >= 4 ? 'contact' : 'observe',
+      description || `噁心自評 ${nauseaScore}/5`,
+      actions,
+    )
+  }
+
+  const numbnessScore = scores.value.numbness
+  if (numbnessScore >= 2) {
+    const description = buildDescription('numbness')
+    const numbnessAffectsFunction = /難以出力|走路不穩|拿東西容易掉|扣鈕扣困難|影響走路/.test(description)
+    const actions = numbnessScore === 2
+      ? [
+          '記錄麻木或刺痛的位置、發生時間及是否持續，觀察有沒有擴大或加重。',
+          '避免直接接觸過熱或過冷物品；使用熱水、洗澡或烹調前先確認溫度，留意手腳是否受傷。',
+          '若麻木逐漸加重，或開始影響拿取物品、扣鈕扣及走路，請告知治療團隊。',
+        ]
+      : numbnessScore === 3
+        ? [
+            '持續記錄麻木部位及對手部精細動作、平衡和走路的影響，並告知治療團隊目前變化。',
+            '穿著合腳、防滑的鞋子，保持走道明亮暢通；若平衡變差，請家人陪同走動。',
+            '避免赤腳及直接接觸熱源、冰冷物品或尖銳物；每天留意手腳有無傷口。',
+          ]
+        : numbnessScore === 4
+          ? [
+              '麻木程度已高，請儘速聯絡治療團隊，說明是否有感覺減退、無力、走路不穩或拿取物品困難。',
+              '避免獨自上下樓梯或進行容易跌倒的活動；必要時請家人陪同並協助日常工作。',
+              '因感覺可能變遲鈍，避免自行處理熱水、火源及尖銳物品，並檢查手腳是否有受傷。',
+            ]
+          : [
+              '麻木非常嚴重，請立即聯絡治療團隊，說明感覺及活動能力的變化，並依指示接受評估。',
+              '暫停可能造成跌倒、燙傷或割傷的活動；走動時請家人陪同，不要獨自操作熱源或尖銳工具。',
+              '若突然單側無力、臉歪、說話不清或症狀突然發生，立即撥打 119。',
+            ]
+
+    if (numbnessAffectsFunction) {
+      actions.unshift('已出現動作或行走功能影響，請儘速告知治療團隊，不必等到分數升高才聯絡。')
+    }
+
+    add(
+      'numbness-score',
+      `手腳麻木｜${numbnessScore}/5`,
+      numbnessScore >= 4 || numbnessAffectsFunction ? 'contact' : 'observe',
+      description || `手腳麻木自評 ${numbnessScore}/5`,
+      actions,
+    )
+  }
+
+  if (clinicalObservations.value.hasVomiting) {
+    const count = additionalSymptoms.value.vomitingCount
+    add('vomiting', '嘔吐', count >= 3 ? 'contact' : 'observe', `嘔吐 ${count} 次`, count >= 3
+      ? [
+          '今天嘔吐次數較多，請儘速聯絡治療團隊，提供次數、開始時間及是否能保留水分。',
+          '依個人飲水限制及治療團隊指示補充液體；不要勉強大量飲水。',
+          '若持續無法喝水、尿量明顯減少、頭暈快昏倒或意識改變，立即尋求醫療評估。',
+        ]
+      : [
+          '記錄嘔吐時間與次數；若可以飲用，依個人飲水指示少量、分次補充液體。',
+          '止吐藥請依醫囑使用，不要自行加量；若次數增加或無法保留液體，聯絡治療團隊。',
+        ])
+  }
+
+  if (clinicalObservations.value.antiemeticTaken && clinicalObservations.value.antiemeticEffect === 'notHelped') {
+    add('antiemetic-not-helped', '止吐藥使用後仍未改善', 'contact', '依醫囑使用止吐藥後仍未改善', [
+      '請聯絡治療團隊，說明藥物使用時間、症狀變化及是否仍有嘔吐。',
+      '不要自行增加藥量、縮短服藥間隔或另加止吐藥。',
+    ])
+  }
+
+  if (clinicalObservations.value.hasDiarrhea) {
+    const count = additionalSymptoms.value.diarrheaCount
+    const watery = clinicalObservations.value.stoolConsistency === 'watery'
+    add('diarrhea', '腹瀉', count >= 3 || watery ? 'contact' : 'observe', `腹瀉 ${count} 次｜糞便狀態：${watery ? '水樣／稀水狀' : '非水樣或未特別註明'}`, count >= 3 || watery
+      ? [
+          '請儘速聯絡治療團隊，告知腹瀉次數、糞便狀態、開始時間及是否伴隨腹痛或發燒。',
+          '補充液體的種類與份量應依治療團隊指示，尤其有飲水限制或其他慢性病時不要自行設定目標。',
+          '若合併血便、劇烈腹痛、明顯頭暈或尿量減少，立即尋求醫療評估。',
+        ]
+      : [
+          '持續記錄次數及糞便狀態，觀察是否增加或轉為水樣。',
+          '依治療團隊提供的飲食與補水指示照護；若腹瀉增加、持續或合併其他警訊，聯絡護理師。',
+        ])
+  }
+
+  if (additionalSymptoms.value.constipation) {
+    add('constipation', '便祕／排便困難', 'observe', '便祕或排便困難', [
+      '記錄最後一次排便時間、糞便狀態及是否需要用力。',
+      '飲水與活動量依個人治療計畫調整；若需使用軟便劑或瀉藥，先詢問治療團隊，不要自行用藥。',
+      '若合併明顯腹脹、劇烈腹痛、嘔吐或無法排氣，儘速尋求醫療評估。',
+    ])
+  }
+
+  if (clinicalObservations.value.abdominalPain) {
+    const severity = clinicalObservations.value.abdominalPainSeverity
+    add('abdominal-pain', `腹痛（${severity}/10）`, severity >= 7 ? 'contact' : 'observe', `腹痛程度 ${severity}/10`, severity >= 7
+      ? [
+          '腹痛程度偏高，請立即聯絡治療團隊，確認是否需要立即就醫評估。',
+          '若疼痛突然劇烈、持續惡化，或合併發燒、血便、腹部明顯脹硬或昏厥，請立即就醫。',
+        ]
+      : [
+          '記錄疼痛位置、開始時間、持續多久及與進食／排便的關係。',
+          '若疼痛持續、逐漸加重或影響進食活動，請聯絡治療團隊。',
+        ])
+  }
+
+  if (additionalSymptoms.value.mouthSores) {
+    add('mouth-sores', '口腔破皮／潰瘍', 'observe', '口腔破皮、潰瘍或疼痛', [
+      '每天留意口腔是否有新的破皮、白斑、紅腫或疼痛變化，並告知治療團隊。',
+      '可優先選擇柔軟、較不刺激且容易吞嚥的食物；避免會讓傷口刺痛的食物。',
+      '若疼痛已影響吃飯、喝水或睡眠，或合併發燒，請儘速聯絡治療團隊。',
+    ])
+  }
+
+  if (additionalSymptoms.value.swallowingDifficulty) {
+    add('swallowing-difficulty', '吞嚥困難／吞嚥疼痛', 'contact', '吞嚥困難或吞嚥疼痛', [
+      '請儘速告知治療團隊，尤其當吞嚥疼痛已影響飲水、進食或服藥時。',
+      '不要勉強吞下難以吞嚥的食物或藥物；若連液體也無法吞嚥或出現嗆咳／呼吸困難，立即尋求醫療協助。',
+    ])
+  }
+
+  if (clinicalObservations.value.dryMouth) {
+    add('dry-mouth', '口乾', 'observe', '口乾', [
+      '依照個人飲水限制及照護計畫，適度保持口腔濕潤；若有飲水限制，不要自行增加飲水量。',
+      '若口乾持續、口腔疼痛或影響吞嚥，請告知治療團隊。',
+    ])
+  }
+
+  if (clinicalObservations.value.tasteChange) {
+    add('taste-change', '味覺改變', 'observe', '味覺或食物味道改變', [
+      '記錄哪些食物或味道變得難以接受，嘗試在治療團隊允許的範圍內調整食物種類與溫度。',
+      '若因此持續吃得很少、體重下降或無法維持營養，請告知治療團隊。',
+    ])
+  }
+
+  if (additionalSymptoms.value.appetite === 'reduced') {
+    add('appetite-reduced', '食慾下降', 'observe', '食慾比平常差', [
+      '記錄食慾變化及較容易接受的食物，嘗試少量多餐。',
+      '若食慾持續下降或進食量越來越少，請告知治療團隊。',
+    ])
+  } else if (additionalSymptoms.value.appetite === 'poor') {
+    add('appetite-poor', '幾乎沒有食慾', 'contact', '幾乎沒有食慾', [
+      '請告知治療團隊目前食慾及持續時間，討論如何維持營養攝取。',
+      '可先記錄少量可接受的食物；不要因食慾差而自行使用營養補充品或草藥，先確認是否適合治療計畫。',
+    ])
+  }
+
+  if (additionalSymptoms.value.foodIntake === 'half') {
+    add('food-intake-half', '進食量約平常一半', 'observe', '進食量約為平常的一半', [
+      '記錄每日進食量及是否因噁心、口腔疼痛或吞嚥困難而減少。',
+      '可依照治療團隊建議少量多餐；若持續下降，請聯絡護理師。',
+    ])
+  } else if (additionalSymptoms.value.foodIntake === 'little' || additionalSymptoms.value.foodIntake === 'none') {
+    add('food-intake-low', '進食量明顯減少', 'contact', additionalSymptoms.value.foodIntake === 'none' ? '幾乎無法進食' : '今天只能吃少量', [
+      '請儘速聯絡治療團隊，說明進食量減少的原因及持續時間。',
+      '若同時無法喝水、持續嘔吐、尿量減少或明顯頭暈，請立即尋求醫療評估。',
+    ])
+  }
+
+  if (additionalSymptoms.value.urineReduced) {
+    add('urine-reduced', '尿量明顯減少', 'contact', '尿量比平常明顯減少', [
+      '請儘速聯絡治療團隊，說明尿量變化及最近的嘔吐、腹瀉或飲水情況。',
+      '飲水量依個人醫療指示，不要在有飲水限制時自行大量補水。',
+      '若長時間幾乎沒有尿、快昏倒、意識改變或無法喝水，立即尋求醫療評估。',
+    ])
+  }
+
+  if (clinicalObservations.value.darkUrine) {
+    add('dark-urine', '尿液顏色明顯變深', 'observe', '尿液顏色明顯變深', [
+      '持續觀察尿液顏色及尿量，並回想是否有嘔吐、腹瀉或飲水減少。',
+      '若持續變深、尿量減少或合併頭暈，請儘速聯絡治療團隊。',
+    ])
+  }
+
+  if (clinicalObservations.value.dizziness) {
+    add('dizziness', '頭暈／站起來快昏倒', 'contact', '站起來時頭暈或快昏倒', [
+      '先坐下或躺下，避免跌倒；起身時放慢速度，必要時請家人陪同。',
+      '請儘速聯絡治療團隊，並告知是否合併嘔吐、腹瀉、尿量減少或進食不足。',
+      '若已昏厥、意識不清、胸痛或呼吸困難，立即撥打 119。',
+    ])
+  }
+
+  if (additionalSymptoms.value.vomitingCount >= 3 && !clinicalObservations.value.hasVomiting) {
+    add('vomiting-count', '嘔吐情況請再確認', 'contact', `已填寫嘔吐 ${additionalSymptoms.value.vomitingCount} 次。`, [
+      '請確認嘔吐次數是否正確；若確實有多次嘔吐，請儘速聯絡治療團隊。',
+    ])
+  }
+
+  if (additionalSymptoms.value.diarrheaCount >= 3 && !clinicalObservations.value.hasDiarrhea) {
+    add('diarrhea-count', '腹瀉情況請再確認', 'contact', `已填寫腹瀉 ${additionalSymptoms.value.diarrheaCount} 次。`, [
+      '請確認腹瀉次數是否正確；若確實有多次腹瀉，請儘速聯絡治療團隊。',
+    ])
+  }
+
+  if (clinicalObservations.value.unintentionalWeightLoss) {
+    add('weight-loss', '近期非預期體重下降', 'contact', '近期非預期體重下降', [
+      '請告知治療團隊近期體重變化、發生時間及食慾／進食量是否改變。',
+      '持續以相近時間及相同方式記錄體重，供照護團隊比較。',
+    ])
+  }
+
+  if (clinicalObservations.value.dailyActivityImpact === 'reduced') {
+    add('activity-reduced', '日常活動量減少', 'observe', '今天活動量比平常少', [
+      '將必要活動分段安排，適時休息，避免勉強完成過多活動。',
+      '若活動能力持續下降，或伴隨明顯疲倦、頭暈、喘或疼痛，請告知治療團隊。',
+    ])
+  } else if (clinicalObservations.value.dailyActivityImpact === 'needsHelp') {
+    add('activity-needs-help', '部分日常活動需要他人協助', 'contact', '部分日常活動需要他人協助', [
+      '請儘速告知治療團隊，說明哪些活動需要協助及何時開始改變。',
+      '暫時避免獨自進行容易跌倒或需要較大體力的活動。',
+    ])
+  } else if (clinicalObservations.value.dailyActivityImpact === 'bedbound') {
+    add('activity-bedbound', '大多時間需要臥床', 'contact', '大多時間需要臥床', [
+      '請儘速聯絡治療團隊，說明活動能力明顯下降的情況及開始時間。',
+      '若無法自行起身、意識改變、呼吸困難或胸痛，立即尋求緊急醫療協助。',
+    ])
+  }
+
+  const priorityOrder: Record<AdvicePriority, number> = {
+    urgent: 0,
+    contact: 1,
+    observe: 2,
+  }
+
+  return items.sort((a, b) => priorityOrder[a.priority] - priorityOrder[b.priority])
 })
 
 function createEmptyEntry(): SymptomDetailEntry {
@@ -352,11 +820,11 @@ async function submitForm() {
     }
 
     if (clinicalObservations.value.hasVomiting && additionalSymptoms.value.vomitingCount < 1) {
-      throw new Error('您勾選了今天有嘔吐，請填寫嘔吐次數。')
+      throw new Error('已勾選「今天有嘔吐」，請填寫嘔吐次數。')
     }
 
     if (clinicalObservations.value.hasDiarrhea && additionalSymptoms.value.diarrheaCount < 1) {
-      throw new Error('您勾選了今天有腹瀉，請填寫腹瀉次數。')
+      throw new Error('已勾選「今天有腹瀉」，請填寫腹瀉次數。')
     }
 
     // v-model.number 在清空數字欄位時可能產生空字串，將空值正規化為 null。
@@ -380,7 +848,7 @@ async function submitForm() {
     }
 
     // 血便或血尿也併入既有「出血」欄位，讓原有紅色警示與規則可以辨識。
-    const bleedingValue = hasBleedingEvidence.value
+    const bleedingValue = hasUrgentBleedingEvidence.value
 
     const result = await submitReport({
       pain: scores.value.pain,
@@ -408,26 +876,22 @@ async function submitForm() {
     submitted.value = true
     submittedRiskLevel.value = result.riskLevel
 
-    // 只有紅燈才跳出全螢幕緊急警報
-    showCriticalAlert.value = result.riskLevel === 'red'
+    // 紅燈或呼吸困難／胸痛均需立即看到緊急警示；其他項目在結果頁逐項列出。
+    showCriticalAlert.value = result.riskLevel === 'red' || hasBreathingWarning.value
+
     if (result.riskLevel === 'red') {
-      successMessage.value =
-        '您的健康回報已成功送出，但您填寫的發燒或出血傾向需要立即處理。請立即聯絡治療團隊，並依照個人緊急照護指示就醫。若無法聯絡治療團隊，請前往急診。請勿等待 App 或護理師訊息回覆。'
-
+      successMessage.value = '您的健康回報已成功送出。請先依照紅燈警示採取行動，並查看下方的照護建議。緊急情況請立即就醫，不要等待線上訊息。'
     } else if (hasBreathingWarning.value) {
-      successMessage.value =
-        '您的健康回報已送出。您回報的呼吸困難或胸痛屬於緊急警訊，請立即尋求緊急醫療協助，不要等待 App 或護理師回覆。'
-
-    } else if (result.riskLevel === 'yellow' || hasClinicalAttentionWarning.value) {
-      successMessage.value =
-        '辛苦了，您的健康紀錄已成功送出。照護團隊可以查看您提供的症狀、飲食及身體變化資料。請持續留意不適情形，並依照治療團隊指示適時聯絡。'
-
+      successMessage.value = '您的健康回報已成功送出。呼吸困難或胸痛需要立即醫療協助，請先尋求緊急醫療處理，不要等待線上訊息。'
+    } else if (individualRecommendations.value.length > 0) {
+      successMessage.value = '您的健康回報已成功送出。以下是依照您今天的狀況整理的照護建議。'
     } else {
-      successMessage.value =
-        '辛苦了，今天的健康回報已完成。謝謝您花時間照顧自己，請繼續依照醫療團隊的建議休息、飲食與補充水分。'
+      successMessage.value = '您的健康回報已成功送出。目前沒有需要特別處理的症狀提醒，仍請依照醫療團隊的照護計畫持續觀察與記錄。'
     }
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : '提交失敗，請稍後再試。'
+    // 將詳細錯誤保留在開發者主控台，不直接顯示給病人。
+    console.error('提交今日健康回報失敗：', error)
+    errorMessage.value = '健康回報暫時無法送出，請檢查網路連線後再試一次。若仍無法送出，請聯絡照護團隊。'
   }
 }
 
@@ -502,24 +966,24 @@ function goHome() {
           <strong>⛔ 緊急症狀警示：呼吸或胸部異常</strong>
 
           <p v-if="additionalSymptoms.shortnessOfBreath">
-            您回報有呼吸困難或喘不過氣的情形。
+            呼吸困難或喘不過氣需要立即醫療評估。
             請立即尋求緊急醫療協助。
           </p>
 
           <p v-if="clinicalObservations.chestPain">
-            您回報有胸痛或胸口壓迫感。
+            胸痛或胸口壓迫感需要立即醫療評估。
             請立即尋求緊急醫療協助。
           </p>
 
           <p>
-            請勿等待 App 或護理師訊息回覆。
+            請勿等待線上訊息回覆。
             若症狀嚴重或正在惡化，請立即前往急診或尋求緊急救援。
           </p>
         </div>
 
         <div v-if="hasInfectionWarning && !hasCriticalWarning" class="warning-card attention-warning" role="alert">
           <strong>感染相關症狀提醒</strong>
-          <p>您勾選了畏寒或其他感染相關症狀。化療期間感染可能快速惡化，請依照治療團隊提供的聯絡指示儘速聯絡，不要只等待 App 回覆。</p>
+          <p>畏寒或其他感染相關症狀可能需要及早評估。請依照治療團隊提供的聯絡方式儘速聯絡，不要只等待線上訊息。</p>
         </div>
       </section>
 
@@ -528,7 +992,7 @@ function goHome() {
           <span class="section-number">02</span>
           <div>
             <h2>今天的主要症狀</h2>
-            <p>選擇最接近今天的感受；分數較高時才會出現補充問題。</p>
+            <p>選擇最接近今天的感受；症狀較明顯時，也可以補充更多細節。</p>
           </div>
         </div>
 
@@ -588,7 +1052,7 @@ function goHome() {
 
         <div class="score-guide">
           <strong>分數怎麼選？</strong>
-          <p>1 幾乎沒有・2 輕微・3 中等・4 嚴重・5 非常嚴重。這是日常自我記錄，不是醫療診斷量表。</p>
+          <p>1 幾乎沒有・2 輕微・3 中等・4 嚴重・5 非常嚴重。請依照今天的實際感受選擇；分數僅供記錄症狀變化，不能取代醫療團隊評估。</p>
         </div>
       </section>
 
@@ -597,7 +1061,7 @@ function goHome() {
           <span class="section-number">03</span>
           <div>
             <h2>有需要再展開其他問題</h2>
-            <p>先勾選今天有的狀況，系統才會顯示相關追蹤欄位。</p>
+            <p>勾選今天出現的狀況後，會顯示相關問題，方便您補充。</p>
           </div>
         </div>
 
@@ -709,7 +1173,7 @@ function goHome() {
                 type="checkbox" /><span>呼吸困難或喘不過氣</span></label>
           </div>
           <div v-if="hasDehydrationWarning" class="inline-warning">
-            您勾選了可能與脫水相關的症狀。若無法喝水、持續嘔吐腹瀉、明顯頭暈或快昏倒，請立即聯絡醫療團隊或尋求緊急評估。
+            出現尿量減少、持續嘔吐腹瀉或明顯頭暈時，請立即聯絡醫療團隊或尋求緊急評估。
           </div>
         </div>
 
@@ -743,38 +1207,31 @@ function goHome() {
           <strong>請留意健康變化，適時聯絡照護團隊</strong>
 
           <p v-if="hasInfectionWarning">
-            您回報了畏寒、咳嗽、喉嚨痛、排尿疼痛、導管部位紅腫、皮膚紅疹或口腔潰瘍等感染相關症狀。
-            請依照治療團隊提供的感染警示指示儘速聯絡。
+            感染相關症狀：畏寒、咳嗽、喉嚨痛、排尿疼痛、導管紅腫、皮膚紅疹或口腔潰瘍。請依治療團隊提供的感染警示指示儘速聯絡。
           </p>
 
           <p v-if="hasDehydrationWarning">
-            您回報了尿量減少、反覆嘔吐或腹瀉、尿液顏色變深、頭暈或口乾等情況。
-            請留意水分及排尿變化，必要時儘速聯絡治療團隊。
+            脫水相關警訊：尿量減少、反覆嘔吐或腹瀉、尿色變深、頭暈或口乾。請觀察水分及排尿變化，必要時聯絡治療團隊。
           </p>
 
           <p v-if="hasNutritionWarning">
-            您回報了食慾明顯下降、進食量減少或非預期體重下降。
-            建議讓照護團隊了解近期飲食與體重變化。
+            營養攝取：食慾下降、進食量減少或非預期體重下降。請記錄近期飲食與體重變化，並告知照護團隊。
           </p>
 
           <p v-if="hasSevereAbdominalWarning">
-            您回報腹痛程度達 7 分或以上。
-            請儘速聯絡治療團隊，確認疼痛狀況及是否需要進一步評估。
+            腹痛程度達 7/10 以上，請儘速聯絡治療團隊，確認是否需要進一步評估。
           </p>
 
           <p v-if="hasTreatmentFailureWarning">
-            您回報止吐藥使用後仍未改善。
-            請聯絡治療團隊討論後續處理，不要自行增加藥物劑量。
+            止吐藥使用後仍未改善，請聯絡治療團隊討論後續處理；不要自行增加藥物劑量。
           </p>
 
           <p v-if="hasActivityDeclineWarning">
-            您回報部分日常活動需要他人協助，或大多時間需要臥床。
-            請讓照護團隊了解目前活動能力及生活上的困難。
+            日常活動需要他人協助或大多時間臥床，請告知照護團隊目前的活動能力變化。
           </p>
 
           <p>
-            若症狀突然惡化、無法維持飲水或進食，或感覺非常不舒服，
-            請立即尋求醫療協助，不要只等待 App 回覆。
+            若症狀突然惡化、無法維持飲水或進食，請立即尋求醫療協助，不要等待線上訊息回覆。
           </p>
         </div>
       </section>
@@ -782,7 +1239,7 @@ function goHome() {
       <div v-if="errorMessage" class="error-message" role="alert">{{ errorMessage }}</div>
 
       <div class="submit-area">
-        <p>送出後，照護團隊即可查看您的健康回報。若出現緊急警訊，請勿等待系統回覆。</p>
+        <p>送出後，照護團隊即可查看您的健康回報。如有緊急症狀，請立即聯絡醫療團隊或就醫，不要等待線上訊息。</p>
         <button type="button" class="submit-button" :disabled="isSubmitting" @click="handleSubmit">
           {{ isSubmitting ? '正在送出，請稍候…' : '送出今日健康回報' }}
         </button>
@@ -790,27 +1247,80 @@ function goHome() {
     </section>
 
     <section v-else class="success-card">
-      <div class="success-icon">♡</div>
-      <p class="success-eyebrow">THANK YOU FOR CHECKING IN</p>
-      <h2>今天的回報完成了</h2>
-      <p>{{ successMessage }}</p>
-      <button type="button" class="submit-button" @click="goHome">返回病人首頁</button>
+      <div class="result-icon" :class="`result-${submittedRiskLevel}`">
+        {{ submittedRiskLevel === 'red' ? '!' : submittedRiskLevel === 'yellow' ? '!' : '✓' }}
+      </div>
+
+      <p class="success-eyebrow">CHEMO CARE · HEALTH REPORT</p>
+      <h2>今日健康回報已完成</h2>
+
+      <div class="risk-result" :class="`risk-${submittedRiskLevel}`">
+        <strong>
+          {{
+            submittedRiskLevel === 'red'
+              ? '🔴 紅燈｜需要立即處理'
+              : submittedRiskLevel === 'yellow'
+                ? '🟡 黃燈｜需要留意健康變化'
+                : '🟢 綠燈｜持續日常照護'
+          }}
+        </strong>
+        <p>{{ successMessage }}</p>
+      </div>
+
+      <section v-if="individualRecommendations.length > 0" class="recommendations-section">
+        <div class="recommendations-heading">
+          <h3>依照您今天的狀況提供照護建議</h3>
+          <p>以下列出本次回報中需要留意的症狀與照護建議。</p>
+        </div>
+
+        <article
+          v-for="item in individualRecommendations"
+          :key="item.id"
+          class="recommendation-card"
+          :class="`recommendation-${item.priority}`"
+        >
+          <div class="recommendation-card-heading">
+            <h4>{{ item.title }}</h4>
+            <span class="recommendation-priority" :class="`priority-${item.priority}`">
+              {{ item.priority === 'urgent' ? '緊急處理' : item.priority === 'contact' ? '儘速聯絡' : '觀察與照護' }}
+            </span>
+          </div>
+          <p v-if="shouldShowRecommendationCondition(item)" class="recommendation-condition">{{ item.condition }}</p>
+          <ol>
+            <li v-for="(action, index) in item.actions" :key="`${item.id}-${index}`">{{ action }}</li>
+          </ol>
+        </article>
+      </section>
+
+      <div v-else class="no-recommendations">
+        目前沒有需要特別留意的症狀。請繼續依照治療團隊的照護計畫觀察與回報；若身體狀況改變，請及時聯絡團隊。
+      </div>
+
+      <p class="medical-disclaimer">
+        以下內容提供日常照護參考，不能取代醫療診斷或治療團隊的指示。發燒門檻、飲水限制及個人處置方式請依照治療團隊指示；若出現緊急症狀或病情快速惡化，請立即就醫或撥打 119。
+      </p>
+
+      <button type="button" class="submit-button" @click="goHome">
+        返回病人首頁
+      </button>
     </section>
-    <!-- 只有成功送出且判定紅燈時，才顯示全螢幕警報 -->
-    <div v-if="showCriticalAlert && submittedRiskLevel === 'red'" class="critical-alert-overlay" role="alertdialog"
+    <!-- 成功送出後，紅燈或呼吸／胸痛警訊會顯示全螢幕緊急警報 -->
+    <div v-if="showCriticalAlert && submitted" class="critical-alert-overlay" role="alertdialog"
       aria-modal="true" aria-labelledby="critical-alert-title">
       <section class="critical-alert-dialog">
         <div class="critical-alert-icon">!</div>
 
-        <p class="critical-alert-eyebrow">CHEMO CARE · CRITICAL ALERT</p>
+        <p class="critical-alert-eyebrow">CHEMO CARE · 健康安全提醒</p>
 
         <h2 id="critical-alert-title">
-          紅色緊急警報
+          {{ submittedRiskLevel === 'red' ? '紅色緊急警報' : '緊急症狀警報' }}
         </h2>
 
-        <p class="critical-alert-message">
-          您本次健康回報已達到紅色高風險標準。
-          目前回報的體溫或出血情況可能需要立即醫療評估。
+        <p v-if="submittedRiskLevel === 'red'" class="critical-alert-message">
+          您本次回報出現發燒或出血警訊，請立即依照治療團隊的緊急照護指示處理。
+        </p>
+        <p v-else class="critical-alert-message">
+          您本次回報有呼吸困難或胸痛。這些症狀需要立即醫療評估，請勿等待線上訊息回覆。
         </p>
 
         <div class="critical-alert-details">
@@ -821,26 +1331,55 @@ function goHome() {
 
           <p>
             <strong>出血情況：</strong>
-            {{ hasBleedingEvidence ? '有出血傾向' : '未回報出血' }}
+            {{ hasUrgentBleedingEvidence ? '有出血／血便／血尿警訊' : '目前沒有出血回報' }}
           </p>
         </div>
+
+        <section v-if="individualRecommendations.length > 0" class="critical-recommendations">
+          <h3>需要留意的症狀與照護建議</h3>
+          <article
+            v-for="item in individualRecommendations"
+            :key="`urgent-${item.id}`"
+            class="critical-recommendation-item"
+          >
+            <strong>{{ item.title }}</strong>
+            <span>{{ item.priority === 'urgent' ? '緊急處理' : item.priority === 'contact' ? '儘速聯絡' : '觀察與照護' }}</span>
+            <p v-if="shouldShowRecommendationCondition(item)">{{ item.condition }}</p>
+            <ul>
+              <li v-for="(action, index) in item.actions" :key="`urgent-${item.id}-${index}`">{{ action }}</li>
+            </ul>
+          </article>
+        </section>
 
         <div class="critical-alert-instruction">
           <strong>請立即採取行動</strong>
-          <p>
-            請立即聯絡您的治療團隊，並依照個人緊急照護指示就醫。
-            若無法聯絡治療團隊，請前往急診。
+
+          <p v-if="submittedRiskLevel === 'red'">
+            請立即聯絡負責護理師，並依照醫療團隊指示接受醫療評估。若無法聯絡且情況緊急，請直接就醫。
+          </p>
+          <p v-if="hasBreathingWarning">
+            呼吸困難或胸痛需要立即醫療協助，請先尋求緊急醫療處理，不要只等待護理師回覆。
           </p>
           <p>
-            請勿等待 App 通知或護理師訊息回覆。
-            若有大量或無法停止的出血、昏厥或其他危急情況，
-            請立即尋求緊急醫療協助。
+            若有大量或無法停止的出血、呼吸困難、胸痛、昏厥、意識改變或其他危急情況，請立即撥打 119。
+          </p>
+
+          <a v-if="submittedRiskLevel === 'red'" class="critical-call-button" :href="`tel:${nursePhoneNumber}`">
+            ☎ 立即撥打護理師手機
+            <span>{{ nursePhoneDisplay }}</span>
+          </a>
+
+          <a v-if="submittedRiskLevel === 'red' || hasBreathingWarning" class="critical-call-button" href="tel:119">
+            ☎ 危急時立即撥打 119 緊急救援
+          </a>
+          <p class="call-disclaimer">
+            按下電話按鈕後會開啟撥號畫面。若出現大量或持續出血、呼吸困難、胸痛、昏厥或意識改變，請優先撥打 119。
           </p>
         </div>
 
-        <button type="button" class="critical-alert-button" @click="showCriticalAlert = false">
-          我已了解，查看回報結果
-        </button>
+     <button type="button" class="critical-alert-button" @click="goHome">
+  我已了解，返回病人首頁
+</button>
       </section>
     </div>
   </main>
@@ -973,7 +1512,7 @@ h1 {
 .section-heading p {
   margin: 0;
   color: #8c7b70;
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1.7;
 }
 
@@ -1022,7 +1561,7 @@ h1 {
 
 .hint {
   color: #8d7c70;
-  font-size: 14px;
+  font-size: 16px;
   line-height: 1.8;
   margin: 9px 0 0;
 }
@@ -1083,7 +1622,7 @@ h1 {
 .symptom-description {
   margin: 8px 0 17px;
   color: #88776b;
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1.7;
 }
 
@@ -1477,10 +2016,10 @@ h1 {
 
 .critical-alert-dialog {
   width: 100%;
-  max-width: 540px;
-  max-height: 90vh;
+  max-width: 680px;
+  max-height: 94vh;
   overflow-y: auto;
-  padding: 30px;
+  padding: 34px;
   border: 3px solid #bd3028;
   border-radius: 18px;
   background: #fffaf7;
@@ -1505,7 +2044,7 @@ h1 {
 .critical-alert-eyebrow {
   margin: 0 0 10px;
   color: #bd3028;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 800;
   letter-spacing: 1.5px;
 }
@@ -1513,13 +2052,13 @@ h1 {
 .critical-alert-dialog h2 {
   margin: 0 0 15px;
   color: #a5221c;
-  font-size: 28px;
+  font-size: 34px;
   font-weight: 800;
 }
 
 .critical-alert-message {
   color: #75433c;
-  font-size: 16px;
+  font-size: 19px;
   line-height: 1.9;
 }
 
@@ -1534,7 +2073,8 @@ h1 {
 .critical-alert-details p {
   margin: 6px 0;
   color: #75433c;
-  line-height: 1.8;
+  font-size: 17px;
+  line-height: 1.9;
 }
 
 .critical-alert-instruction {
@@ -1549,12 +2089,12 @@ h1 {
 }
 
 .critical-alert-instruction strong {
-  font-size: 17px;
+  font-size: 20px;
 }
 
 .critical-alert-instruction p {
   margin: 8px 0 0;
-  font-size: 15px;
+  font-size: 17px;
 }
 
 .critical-alert-button {
@@ -1565,7 +2105,7 @@ h1 {
   border-radius: 11px;
   background: #b52c25;
   color: white;
-  font-size: 16px;
+  font-size: 19px;
   font-weight: 750;
   cursor: pointer;
 }
@@ -1580,12 +2120,340 @@ h1 {
   }
 
   .critical-alert-dialog h2 {
-    font-size: 24px;
+    font-size: 29px;
   }
 
   .critical-alert-message {
-    font-size: 15px;
+    font-size: 17px;
   }
 }
 
+/* 紅黃綠燈結果圖示 */
+.result-icon {
+  display: grid;
+  place-items: center;
+  width: 70px;
+  height: 70px;
+  margin: 0 auto 18px;
+  border-radius: 22px;
+  font-size: 38px;
+  font-weight: 900;
+}
+
+.result-red {
+  background: #fee2e2;
+  color: #b42318;
+}
+
+.result-yellow {
+  background: #fff0c2;
+  color: #946200;
+}
+
+.result-green {
+  background: #dcfce7;
+  color: #16803c;
+}
+
+/* 風險分級結果 */
+.risk-result {
+  margin: 22px 0;
+  padding: 20px;
+  border-radius: 13px;
+  text-align: left;
+  line-height: 1.8;
+}
+
+.risk-result strong {
+  font-size: 20px;
+}
+
+.risk-result p {
+  margin: 10px 0 0;
+  font-size: 15px;
+}
+
+.risk-red {
+  background: #fff0eb;
+  color: #a5221c;
+  border: 1px solid #efb4aa;
+}
+
+.risk-yellow {
+  background: #fff7e6;
+  color: #805c2d;
+  border: 1px solid #ecd49c;
+}
+
+.risk-green {
+  background: #edf8ef;
+  color: #286b3b;
+  border: 1px solid #b9dfc1;
+}
+
+/* 各燈號後續處置 */
+.result-instructions {
+  margin: 18px 0 25px;
+  padding: 20px;
+  border-radius: 13px;
+  text-align: left;
+  line-height: 1.9;
+}
+
+.result-instructions h3 {
+  margin: 0 0 12px;
+  font-size: 19px;
+}
+
+.result-instructions ol {
+  padding-left: 23px;
+  margin: 0;
+}
+
+.result-instructions li {
+  margin: 8px 0;
+  font-size: 15px;
+}
+
+.red-instructions {
+  background: #fff0eb;
+  color: #842b24;
+  border: 1px solid #efb4aa;
+}
+
+.yellow-instructions {
+  background: #fff8e9;
+  color: #805c2d;
+  border: 1px solid #ecd49c;
+}
+
+.green-instructions {
+  background: #eff8ef;
+  color: #286b3b;
+  border: 1px solid #b9dfc1;
+}
+
+/* 依照表單內容逐項產生的處置卡片 */
+.recommendations-section {
+  margin: 24px 0;
+  text-align: left;
+}
+
+.recommendations-heading {
+  margin-bottom: 15px;
+}
+
+.recommendations-heading h3 {
+  margin: 0 0 7px;
+  color: #493d35;
+  font-size: 21px;
+}
+
+.recommendations-heading p,
+.medical-disclaimer {
+  margin: 0;
+  color: #806e62;
+  font-size: 16px;
+  line-height: 1.8;
+}
+
+.recommendation-card {
+  margin: 12px 0;
+  padding: 17px;
+  border: 1px solid #ead9ca;
+  border-left-width: 5px;
+  border-radius: 12px;
+  background: #fffdf9;
+  text-align: left;
+}
+
+.recommendation-urgent {
+  border-left-color: #b42318;
+  background: #fff3ef;
+}
+
+.recommendation-contact {
+  border-left-color: #c28a24;
+  background: #fff9ed;
+}
+
+.recommendation-observe {
+  border-left-color: #6f9b78;
+  background: #f3faf3;
+}
+
+.recommendation-card-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.recommendation-card-heading h4 {
+  margin: 0;
+  color: #493d35;
+  font-size: 19px;
+}
+
+.recommendation-priority {
+  flex-shrink: 0;
+  padding: 4px 9px;
+  border-radius: 20px;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.priority-urgent {
+  background: #fee2e2;
+  color: #a5221c;
+}
+
+.priority-contact {
+  background: #fff0c2;
+  color: #805c2d;
+}
+
+.priority-observe {
+  background: #e4f1e5;
+  color: #286b3b;
+}
+
+.recommendation-condition {
+  margin: 8px 0;
+  color: #806e62;
+  font-size: 16px;
+  line-height: 1.85;
+}
+
+.recommendation-card ol {
+  margin: 8px 0 0;
+  padding-left: 22px;
+  color: #59483e;
+}
+
+.recommendation-card li {
+  margin: 6px 0;
+  font-size: 16px;
+  line-height: 1.9;
+}
+
+.no-recommendations {
+  margin: 22px 0;
+  padding: 18px;
+  border-radius: 12px;
+  background: #eff8ef;
+  color: #286b3b;
+  font-size: 15px;
+  line-height: 1.8;
+}
+
+.medical-disclaimer {
+  margin: 18px 0 25px;
+  padding: 13px 15px;
+  border-radius: 10px;
+  background: #f7f0e8;
+  text-align: left;
+}
+
+.critical-recommendations {
+  margin: 18px 0;
+  max-height: 36vh;
+  overflow-y: auto;
+  padding: 14px;
+  border: 1px solid #efb4aa;
+  border-radius: 11px;
+  background: #fff7f4;
+  text-align: left;
+}
+
+.critical-recommendations h3 {
+  margin: 0 0 10px;
+  color: #842b24;
+  font-size: 17px;
+}
+
+.critical-recommendation-item {
+  margin: 10px 0;
+  padding: 12px;
+  border-radius: 9px;
+  background: #fff;
+}
+
+.critical-recommendation-item>strong {
+  display: inline-block;
+  margin-right: 8px;
+  color: #6f2923;
+}
+
+.critical-recommendation-item>span {
+  color: #a34836;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.critical-recommendation-item p,
+.critical-recommendation-item li {
+  color: #75433c;
+  font-size: 15px;
+  line-height: 1.85;
+}
+
+.critical-recommendation-item p {
+  margin: 6px 0;
+}
+
+.critical-recommendation-item ul {
+  margin: 5px 0 0;
+  padding-left: 20px;
+}
+
+@media (max-width: 600px) {
+  .recommendation-card-heading {
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .recommendations-heading h3 {
+    font-size: 19px;
+  }
+}
+
+/* 紅燈撥打護理師電話 */
+.nurse-call-button,
+.critical-call-button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 20px;
+  padding: 17px;
+  border-radius: 12px;
+  background: #b42318;
+  color: white;
+  text-decoration: none;
+  text-align: center;
+  font-size: 20px;
+  font-weight: 800;
+}
+
+.nurse-call-button span,
+.critical-call-button span {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.nurse-call-button:hover,
+.critical-call-button:hover {
+  background: #8f1d14;
+}
+
+.result-note,
+.call-disclaimer {
+  margin: 14px 0 0;
+  font-size: 15px;
+  line-height: 1.8;
+}
 </style>

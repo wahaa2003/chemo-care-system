@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { collection, onSnapshot, query, where } from 'firebase/firestore'
 import type {
   SymptomKey,
   SymptomDetailEntry
@@ -9,6 +10,36 @@ definePageMeta({
 })
 import type { CareRecordStatus } from '~/composables/useCareRecords'
 const { profile, logout } = useAuth()
+const { $db, $auth } = useNuxtApp()
+
+// 病人尚未讀取的訊息數量
+const unreadMessageCount = ref(0)
+let stopUnreadMessageListener: (() => void) | null = null
+
+function listenForUnreadMessages() {
+  const nurseId = $auth.currentUser?.uid
+
+  if (!nurseId) return
+
+  // 即時監聽指派給目前護理師的訊息
+  const messagesQuery = query(
+    collection($db, 'messages'),
+    where('nurseId', '==', nurseId)
+  )
+
+  stopUnreadMessageListener = onSnapshot(
+    messagesQuery,
+    (snapshot) => {
+      unreadMessageCount.value = snapshot.docs.filter((messageDoc) => {
+        const message = messageDoc.data()
+        return message.senderRole === 'patient' && message.isRead === false
+      }).length
+    },
+    (error) => {
+      console.error('讀取未讀訊息數量失敗：', error)
+    }
+  )
+}
 
 const {
   patients,
@@ -168,9 +199,7 @@ async function saveCareRecord() {
     console.error('儲存照護紀錄失敗：', error)
 
     careRecordErrorMessage.value =
-      error instanceof Error
-        ? error.message
-        : '儲存失敗，請稍後再試。'
+      '照護紀錄儲存失敗，請稍後再試；若問題持續，請聯絡院內資訊人員。'
   } finally {
     isSavingCareRecord.value = false
   }
@@ -637,13 +666,13 @@ const weeklyClinicalSummary = computed(() => {
   const count = weeklyReportCount.value
 
   if (count === 0) {
-    return '該病人最近 7 天尚無症狀回報紀錄，無法產生趨勢摘要。建議確認病人是否能正常使用系統並完成每日健康回報。'
+    return '近 7 天尚無症狀回報紀錄。請聯繫病人，了解近期身體狀況，並確認是否需要協助。'
   }
 
   const sentences: string[] = []
 
   sentences.push(
-    `病人 ${trendPatientName.value} 最近 7 天共提交 ${count} 筆症狀回報。`
+    `${trendPatientName.value} 近 7 天共收到 ${count} 筆症狀回報。`
   )
 
   // 整體風險
@@ -657,7 +686,7 @@ const weeklyClinicalSummary = computed(() => {
     )
   } else {
     sentences.push(
-      '期間回報皆屬系統一般風險分級，仍應依實際臨床情況評估。'
+      '這段期間的回報均列為一般風險，仍須依病人當下狀況及臨床評估判斷。'
     )
   }
 
@@ -710,7 +739,7 @@ const weeklyClinicalSummary = computed(() => {
     )
   } else {
     sentences.push(
-      '目前近 7 天回報皆已標記處理狀態。'
+      '近 7 天目前沒有標示為未處理的回報。'
     )
   }
 
@@ -890,22 +919,22 @@ const clinicalSummary = computed(() => {
   if (Number.isFinite(temperature) && temperature >= 38) {
     redFlags.push({
       title: `體溫 ${temperature.toFixed(1)}°C，達化療期間發燒警示門檻`,
-      detail: '化療期間體溫達 38°C 或以上可能是感染警訊。請立即依院方提供的緊急聯絡與就醫流程處理，不要只等待 App 或訊息回覆，也不要自行服用退燒藥後觀察而延誤聯繫。',
+      detail: '化療期間體溫達 38°C 或以上可能是感染警訊。請立即依院方提供的緊急聯絡與就醫流程處理，不要等待訊息回覆；未經治療團隊指示，不要自行服用退燒藥後觀察而延誤聯繫。',
     })
     followUpItems.push('確認病人是否已立即聯絡治療團隊或依院方指示就醫，記錄聯絡時間、回覆內容及後續處置；不可為了補問資料而延後緊急處理。')
   }
 
   if (item.bleeding) {
     redFlags.push({
-      title: '病人回報有出血線索',
-      detail: '既有出血欄位可能包含出血、血便或血尿等情形。請立即確認出血來源、部位、量、是否持續，以及有無頭暈、虛弱或其他伴隨症狀，並依院方流程處理。',
+      title: '出血情形',
+      detail: '出血情形可能包括鼻血、牙齦出血、血便或血尿。請立即確認出血部位、出血量、是否持續，以及有無頭暈、虛弱或其他伴隨症狀，並依院方流程處理。',
     })
     followUpItems.push('確認出血位置、型態、顏色、量與持續時間；釐清是否為血便、血尿或其他出血，並核對已採取的處置。')
   }
 
   if (extra?.shortnessOfBreath) {
     redFlags.push({
-      title: '病人回報呼吸困難，需立即確認當下狀況',
+      title: '呼吸困難（需立即評估）',
       detail: '請立即確認呼吸困難是否仍存在、是否惡化，以及是否伴隨胸痛、嘴唇發紫、意識改變或無法完整說話。若症狀明顯、急遽惡化或有其他急症表現，應依院內緊急流程啟動評估，不可只等待訊息回覆。',
     })
     followUpItems.push('立即確認呼吸困難目前是否持續、發作時間、活動或休息時是否發生，以及是否合併胸痛或意識改變；必要時依緊急流程處理。')
@@ -956,27 +985,27 @@ const clinicalSummary = computed(() => {
     }
 
     if (extra.swallowingDifficulty) {
-      priorityFlags.push('病人回報吞嚥困難，請確認是否已影響喝水、進食或服藥。')
+      priorityFlags.push('吞嚥困難可能影響喝水、進食或服藥，請進一步確認。')
       followUpItems.push('確認吞嚥困難的程度、是否能安全喝水與進食，以及是否因疼痛或吞嚥困難而減少服藥。')
     }
     if (extra.foodIntake === 'none') {
-      priorityFlags.push('病人回報今日幾乎無法進食，請優先確認原因、持續時間與水分攝取。')
+      priorityFlags.push('今日幾乎無法進食，請優先確認原因、持續時間與水分攝取。')
       followUpItems.push('確認無法進食的原因、持續多久、是否仍能喝水，以及是否需要依個別照護計畫進一步聯繫醫療團隊。')
     }
     if (extra.urineReduced) {
-      priorityFlags.push('病人回報尿量減少，請結合飲水量、嘔吐、腹瀉及頭暈情形評估。')
+      priorityFlags.push('尿量減少，請結合飲水量、嘔吐、腹瀉及頭暈情形評估。')
       followUpItems.push('核對近期飲水量、尿量變化、尿液顏色，以及是否伴隨頭暈、口乾、嘔吐或腹瀉。')
     }
     if (extra.bruising) {
-      priorityFlags.push('病人回報有不明瘀青，請確認部位、數量、是否擴大及是否伴隨其他出血。')
+      priorityFlags.push('出現不明瘀青，請確認部位、數量、是否擴大及是否伴隨其他出血。')
       followUpItems.push('確認瘀青的部位、數量、大小、出現時間、是否增加，以及是否另有流鼻血、牙齦出血、血便或血尿。')
     }
     if (extra.chills) {
-      priorityFlags.push('病人回報畏寒／發冷，即使目前未達 38°C，也應確認體溫變化及其他感染相關症狀。')
+      priorityFlags.push('出現畏寒／發冷時，即使目前未達 38°C，也應確認體溫變化及其他感染相關症狀。')
       followUpItems.push('確認畏寒是否伴隨發燒、咳嗽、喉嚨痛、腹瀉、排尿疼痛或導管部位紅腫。')
     }
     if (extra.mouthSores) {
-      priorityFlags.push('病人回報口腔潰瘍，請確認疼痛程度及是否妨礙進食、飲水。')
+      priorityFlags.push('口腔潰瘍可能影響進食與飲水，請確認疼痛程度及日常影響。')
       followUpItems.push('確認口腔潰瘍位置、疼痛、是否影響吞嚥與水分攝取，以及目前口腔照護方式。')
     }
   }
@@ -992,24 +1021,24 @@ const clinicalSummary = computed(() => {
     .filter(([keyword]) => hasNote(note, keyword))
     .map(([, label]) => label)
   if (infectionFindings.length > 0) {
-    priorityFlags.push(`病人補充資料提及${infectionFindings.join('、')}，屬需確認的感染相關症狀；請結合體溫、治療時程及其他症狀評估。`)
+    priorityFlags.push(`出現${infectionFindings.join('、')}等感染相關症狀，請結合體溫、治療時程及其他症狀評估。`)
     followUpItems.push(`釐清${infectionFindings.join('、')}的開始時間、是否惡化、是否有發燒或畏寒，並依治療團隊的感染通報指示處理。`)
   }
 
   if (hasNote(note, '非預期體重下降：病人自述有')) {
-    priorityFlags.push('病人自述有非預期體重下降，建議核對近期實際體重紀錄、變化幅度及攝取情況。')
+    priorityFlags.push('近期有非預期體重下降，請核對實際體重紀錄、變化幅度及飲食攝取情況。')
     followUpItems.push('核對近期體重、測量日期及過去體重，確認變化幅度、食慾與進食量；不要只根據單次自述判定體重驟降。')
   }
   if (hasNote(note, '止吐藥使用後仍未改善')) {
     priorityFlags.push('病人補充資料顯示止吐藥使用後症狀仍未改善，請確認用藥方式、服用時間及後續處置。')
-    followUpItems.push('核對止吐藥名稱、使用時間、是否依醫囑服用及效果；請勿由系統摘要自行調整藥物或劑量。')
+    followUpItems.push('核對止吐藥名稱、使用時間、是否依醫囑服用及效果；不可僅依摘要調整藥物或劑量。')
   }
   if (hasNote(note, '日常活動能力明顯下降')) {
     priorityFlags.push('病人日常活動能力可能明顯下降，建議確認行走安全、跌倒風險及是否需要他人協助。')
     followUpItems.push('確認病人是否能自行起身、行走、如廁及進食，是否近期跌倒或需要家人協助。')
   }
   if (hasNote(note, '腹痛：有')) {
-    priorityFlags.push(`病人回報腹痛（${getNoteSegment(note, '腹痛：有')}），請確認疼痛位置、程度及是否伴隨腹瀉或血便。`)
+    priorityFlags.push(`出現腹痛（${getNoteSegment(note, '腹痛：有')}），請確認疼痛位置、程度及是否伴隨腹瀉或血便。`)
     followUpItems.push('釐清腹痛位置、程度、開始時間、是否持續，以及是否合併腹瀉、血便、嘔吐或發燒。')
   }
 
@@ -1034,7 +1063,7 @@ const clinicalSummary = computed(() => {
     if (extra.swallowingDifficulty) observationGroups[0]!.items.push('有吞嚥困難')
     const abdominalPainLine = getNoteSegment(note, '腹痛：有')
     if (abdominalPainLine) observationGroups[0]!.items.push(abdominalPainLine)
-    if (hasNote(note, '口乾：有')) observationGroups[0]!.items.push('補充資料提及口乾')
+    if (hasNote(note, '口乾：有')) observationGroups[0]!.items.push('口乾')
     if (hasNote(note, '味覺改變：有')) observationGroups[0]!.items.push('補充資料提及味覺改變')
 
     if (extra.appetite) observationGroups[1]!.items.push(`食慾：${appetiteLabels[extra.appetite] || extra.appetite}`)
@@ -1042,13 +1071,13 @@ const clinicalSummary = computed(() => {
     if (typeof extra.fluidIntakeMl === 'number' && Number.isFinite(extra.fluidIntakeMl)) {
       observationGroups[1]!.items.push(
         extra.fluidIntakeMl === 0
-          ? '飲水量欄位：0 ml（請向病人核對是否為實際飲水量或未填寫）'
-          : `病人填寫飲水量：${extra.fluidIntakeMl} ml（請依個別飲水限制及醫囑解讀）`,
+          ? '飲水量：0 ml（請向病人確認是否為實際飲水量）'
+          : `今日飲水量：${extra.fluidIntakeMl} ml（請依個別飲水限制評估）`,
       )
     }
     if (extra.urineReduced) observationGroups[1]!.items.push('尿量減少')
-    if (hasNote(note, '頭暈：有')) observationGroups[1]!.items.push('補充資料提及頭暈')
-    if (hasNote(note, '尿液顏色較深：有')) observationGroups[1]!.items.push('補充資料提及尿液顏色較深')
+    if (hasNote(note, '頭暈：有')) observationGroups[1]!.items.push('頭暈')
+    if (hasNote(note, '尿液顏色較深：有')) observationGroups[1]!.items.push('尿液顏色較深')
     if (hasNote(note, '今日體重：')) {
       const weightLine = getNoteSegment(note, '今日體重：')
       if (weightLine) observationGroups[1]!.items.push(weightLine)
@@ -1149,9 +1178,7 @@ async function openReport(id: string) {
     console.error('載入照護紀錄失敗：', error)
 
     careRecordErrorMessage.value =
-      error instanceof Error
-        ? error.message
-        : '無法載入照護紀錄。'
+      '目前無法載入照護紀錄，請稍後再試；若問題持續，請聯絡院內資訊人員。'
   }
 }
 
@@ -1182,11 +1209,7 @@ async function changeStatus(
   } catch (error) {
     console.error('狀態更新失敗：', error)
 
-    alert(
-      error instanceof Error
-        ? error.message
-        : '更新失敗，請稍後再試。'
-    )
+    alert('更新回報狀態失敗，請稍後再試；若問題持續，請聯絡院內資訊人員。')
   }
 }
 
@@ -1204,6 +1227,7 @@ async function handleLogout() {
 
 onMounted(async () => {
   await loadDashboard()
+  listenForUnreadMessages()
 
   // 載入完成後，預設選取第一位病人
   if (!trendPatientId.value) {
@@ -1213,6 +1237,10 @@ onMounted(async () => {
       trendPatientId.value = firstPatient.uid
     }
   }
+})
+
+onUnmounted(() => {
+  stopUnreadMessageListener?.()
 })
 </script>
 
@@ -1236,7 +1264,14 @@ onMounted(async () => {
           <span>護理師</span>
         </div>
         <NuxtLink to="/nurse/messages" class="message-link">
-          病人訊息
+          <span>病人訊息</span>
+          <span
+            v-if="unreadMessageCount > 0"
+            class="unread-message-badge"
+            :aria-label="`${unreadMessageCount} 則未讀訊息`"
+          >
+            {{ unreadMessageCount }}
+          </span>
         </NuxtLink>
         <button class="logout-button" @click="handleLogout">
           登出
@@ -1399,7 +1434,7 @@ onMounted(async () => {
 
           <p class="trend-note">
             ※ 同一天有多筆回報時，圖表顯示當日平均分數。
-            此圖為症狀紀錄的視覺化呈現，不能取代醫療專業評估。
+            圖表呈現病人自述分數的變化，請搭配實際症狀與臨床評估判讀。
           </p>
 
         </div>
@@ -1415,7 +1450,7 @@ onMounted(async () => {
             <p class="eyebrow">WEEKLY CARE SUMMARY</p>
             <h2>病人整體照護摘要</h2>
             <p>
-              依據最近 7 天症狀回報自動整理
+              彙整最近 7 天的症狀變化與重要提醒。
             </p>
           </div>
 
@@ -1445,7 +1480,7 @@ onMounted(async () => {
           </div>
 
           <div class="weekly-summary-stat">
-            <span>最高平均症狀</span>
+            <span>平均程度較高的症狀</span>
 
             <strong>
               {{ highestAverageSymptom?.label || '--' }}
@@ -1561,12 +1596,12 @@ onMounted(async () => {
 
         </div>
 
-        <!-- 系統文字摘要 -->
+        <!-- 近 7 天照護摘要 -->
         <div class="weekly-text-summary">
 
           <div class="weekly-text-summary-title">
             <span>✦</span>
-            <strong>自動整理摘要</strong>
+            <strong>近期照護摘要</strong>
           </div>
 
           <p>{{ weeklyClinicalSummary }}</p>
@@ -1608,7 +1643,7 @@ onMounted(async () => {
 
       <!-- 錯誤 -->
       <div v-if="errorMessage" class="error-card">
-        {{ errorMessage }}
+        目前無法載入病人回報，請稍後重新整理；若問題持續，請聯絡院內資訊人員。
       </div>
 
       <!-- 回報列表 -->
@@ -1645,9 +1680,7 @@ onMounted(async () => {
         <div v-if="!isLoading && filteredReports.length === 0" class="empty-state">
           <div class="empty-icon">♡</div>
           <h3>目前沒有符合條件的回報</h3>
-          <p>
-            病人提交症狀回報後，資料會顯示在這裡。
-          </p>
+          <p>請調整上方篩選條件，或稍後再查看。</p>
         </div>
 
         <!-- 回報卡片 -->
@@ -1709,7 +1742,7 @@ onMounted(async () => {
 
             <div v-if="item.bleeding || item.temperature >= 38" class="report-warning">
               <span v-if="item.bleeding">
-                ⚠ 病人回報出血
+                ⚠ 出血情形
               </span>
 
               <span v-if="item.temperature >= 38">
@@ -1723,7 +1756,7 @@ onMounted(async () => {
             </div>
 
             <div class="card-footer">
-              <span>點擊查看詳細內容</span>
+              <span>查看回報與照護紀錄</span>
               <span>→</span>
             </div>
 
@@ -1765,20 +1798,20 @@ onMounted(async () => {
           <p class="detail-time">
             回報時間：{{ formatDate(selectedItem.createdAt) }}
           </p>
-          <!-- 加強版系統照護摘要 -->
+          <!-- 病人回報重點 -->
           <section v-if="clinicalSummary" class="clinical-summary">
             <div class="summary-heading">
               <span>✦</span>
-              <strong>系統照護摘要</strong>
+              <strong>照護重點摘要</strong>
               <span class="summary-subtitle">本次回報重點整理</span>
             </div>
 
             <div class="summary-context">
-              <span>系統風險分級：<strong>{{ clinicalSummary.riskLabel }}</strong></span>
+              <span>風險等級：<strong>{{ clinicalSummary.riskLabel }}</strong></span>
               <span>回報處理狀態：<strong>{{ clinicalSummary.statusLabel }}</strong></span>
               <span>回報時間：<strong>{{ formatDate(selectedItem.createdAt) }}</strong></span>
             </div>
-            <p class="summary-context-note">紅黃綠分級依目前系統已儲存的條件呈現；補充觀察中的重要症狀會另行列出，不會由本摘要擅自改寫資料庫風險分級。</p>
+            <p class="summary-context-note">紅、黃、綠燈號僅供掌握回報的處理優先順序。若補充觀察出現呼吸困難、胸痛等緊急警訊，請優先評估，不應只依燈號判斷。</p>
             <NuxtLink :to="{
               path: '/nurse/messages',
               query: { patientId: selectedItem.patientId, reportId: selectedItem.id }
@@ -1794,8 +1827,8 @@ onMounted(async () => {
               </div>
             </div>
             <div v-else class="summary-alert summary-alert-neutral">
-              <strong>本筆資料未觸發目前列出的紅線警示</strong>
-              <p>這不代表已排除感染、出血或其他急症；仍須結合病人主訴、臨床檢查及醫療團隊指示判斷。</p>
+              <strong>這筆回報未記錄上述緊急警訊</strong>
+              <p>未記錄不代表已排除感染、出血或其他急症；仍須結合病人主訴、臨床檢查及醫療團隊指示判斷。</p>
             </div>
 
             <div v-if="clinicalSummary.priorityFlags.length > 0" class="summary-priority">
@@ -1822,9 +1855,9 @@ onMounted(async () => {
             <div class="summary-observations">
               <h4>其他身體狀況與生活觀察</h4>
               <div v-if="!clinicalSummary.hasAdditionalData" class="summary-missing">
-                這筆回報未包含新版補充觀察欄位，可能是較早期紀錄；請勿將未記錄視為沒有症狀。</div>
+                這筆紀錄沒有其他身體狀況資料；未填寫不代表沒有症狀，必要時請向病人確認。</div>
               <div v-else-if="clinicalSummary.observationGroups.length === 0" class="summary-missing">
-                補充觀察欄位沒有其他異常勾選；仍請查看下方原始補充紀錄。</div>
+                目前未見其他異常項目；仍請視病人狀況進一步確認。</div>
               <div v-for="group in clinicalSummary.observationGroups" :key="group.title"
                 class="summary-observation-group">
                 <strong>{{ group.title }}</strong>
@@ -1835,7 +1868,7 @@ onMounted(async () => {
             </div>
 
             <div v-if="clinicalSummary.noteText" class="summary-raw-notes">
-              <h4>病人補充／系統保存的觀察文字</h4>
+              <h4>病人補充說明</h4>
               <pre>{{ clinicalSummary.noteText }}</pre>
             </div>
 
@@ -1846,8 +1879,7 @@ onMounted(async () => {
               </ul>
             </div>
 
-            <p class="summary-disclaimer">此摘要僅依病人自行填寫的資料進行規則式整理，不是 AI
-              診斷或經臨床驗證的風險預測。系統未取得血球計數、ANC、血小板等檢驗值，不能據此判定中性球低下或出血風險；須由醫療人員整合評估。</p>
+            <p class="summary-disclaimer">以下摘要依病人自行填寫的內容整理，僅供照護參考，不能取代臨床評估。此頁未包含血球計數、ANC、血小板等檢驗結果，請合併病歷、檢驗資料與病人當下狀況評估感染及出血風險。</p>
           </section>
 
           <h3>症狀評估</h3>
@@ -1883,7 +1915,7 @@ onMounted(async () => {
           <!-- 結構化症狀詳細紀錄 -->
           <section class="structured-details">
 
-            <h3>症狀詳細紀錄</h3>
+              <h3>症狀補充紀錄</h3>
 
             <div v-for="section in symptomDetailSections" :key="section.key" class="structured-symptom">
 
@@ -1909,7 +1941,7 @@ onMounted(async () => {
               </template>
 
               <p v-else class="no-entry">
-                沒有額外的結構化紀錄
+                沒有其他補充內容
               </p>
 
             </div>
@@ -2058,7 +2090,7 @@ onMounted(async () => {
               </div>
 
               <div v-else-if="selectedCareRecords.length === 0" class="care-empty">
-                目前尚無照護處置紀錄。
+                這筆回報尚無照護處置紀錄。
               </div>
 
               <article v-for="record in selectedCareRecords" :key="record.id" class="care-record-card">
@@ -2820,6 +2852,10 @@ onMounted(async () => {
 }
 
 .message-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 9px 15px;
   border: 1px solid #e0e6ed;
   border-radius: 9px;
@@ -2831,6 +2867,29 @@ onMounted(async () => {
 
 .message-link:hover {
   background: #edf1f3;
+}
+
+/* 未讀訊息數量：固定顯示在按鈕右上角 */
+.unread-message-badge {
+  position: absolute;
+  top: -9px;
+  right: -9px;
+  display: inline-flex;
+  min-width: 23px;
+  height: 23px;
+  padding: 0 3px;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 18%);
+  z-index: 2;
 }
 
 /* 自動照護摘要 */
