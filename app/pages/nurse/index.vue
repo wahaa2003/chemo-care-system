@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { collection, onSnapshot, query, where } from 'firebase/firestore'
+import { onAuthStateChanged } from 'firebase/auth'
 import type {
   SymptomKey,
   SymptomDetailEntry
@@ -15,13 +16,14 @@ const { $db, $auth } = useNuxtApp()
 // 病人尚未讀取的訊息數量
 const unreadMessageCount = ref(0)
 let stopUnreadMessageListener: (() => void) | null = null
+let stopAuthStateListener: (() => void) | null = null
 
-function listenForUnreadMessages() {
-  const nurseId = $auth.currentUser?.uid
+function listenForUnreadMessages(nurseId: string) {
+  // 避免重複建立監聽
+  stopUnreadMessageListener?.()
+  stopUnreadMessageListener = null
 
-  if (!nurseId) return
-
-  // 即時監聽指派給目前護理師的訊息
+  // 只監聽目前登入護理師收到的訊息
   const messagesQuery = query(
     collection($db, 'messages'),
     where('nurseId', '==', nurseId)
@@ -30,9 +32,14 @@ function listenForUnreadMessages() {
   stopUnreadMessageListener = onSnapshot(
     messagesQuery,
     (snapshot) => {
+      // 只計算病人傳來且尚未讀取的訊息，不受其他病人對話影響
       unreadMessageCount.value = snapshot.docs.filter((messageDoc) => {
         const message = messageDoc.data()
-        return message.senderRole === 'patient' && message.isRead === false
+        return (
+          message.nurseId === nurseId &&
+          message.senderRole === 'patient' &&
+          message.isRead === false
+        )
       }).length
     },
     (error) => {
@@ -1227,7 +1234,18 @@ async function handleLogout() {
 
 onMounted(async () => {
   await loadDashboard()
-  listenForUnreadMessages()
+
+  // 等待 Firebase 確認登入狀態後再監聽，避免返回首頁時因 currentUser 尚未就緒而漏掉監聽。
+  stopAuthStateListener = onAuthStateChanged($auth, (user) => {
+    if (!user) {
+      stopUnreadMessageListener?.()
+      stopUnreadMessageListener = null
+      unreadMessageCount.value = 0
+      return
+    }
+
+    listenForUnreadMessages(user.uid)
+  })
 
   // 載入完成後，預設選取第一位病人
   if (!trendPatientId.value) {
@@ -1241,6 +1259,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   stopUnreadMessageListener?.()
+  stopAuthStateListener?.()
 })
 </script>
 
