@@ -381,27 +381,27 @@ const individualRecommendations = computed<IndividualRecommendation[]>(() => {
     const description = buildDescription('pain')
     const actions = painScore === 2
       ? [
-          '先觀察疼痛是否只在特定時間或活動時出現，並記錄位置與持續時間。',
-          '可先休息、調整姿勢，避免已知會誘發疼痛的動作；依照原有照護計畫處理。',
-          '若疼痛持續、逐漸加重或出現新的疼痛部位，請告知護理師。',
-        ]
+        '先觀察疼痛是否只在特定時間或活動時出現，並記錄位置與持續時間。',
+        '可先休息、調整姿勢，避免已知會誘發疼痛的動作；依照原有照護計畫處理。',
+        '若疼痛持續、逐漸加重或出現新的疼痛部位，請告知護理師。',
+      ]
       : painScore === 3
         ? [
-            '記錄疼痛出現的時間、持續多久，以及休息或活動後的變化。',
-            '安排休息並調整容易引起疼痛的活動；若已影響睡眠、進食或日常活動，請聯絡護理師。',
-            '依照醫療團隊原先提供的疼痛處理方式使用藥物，不要自行增加劑量。',
-          ]
+          '記錄疼痛出現的時間、持續多久，以及休息或活動後的變化。',
+          '安排休息並調整容易引起疼痛的活動；若已影響睡眠、進食或日常活動，請聯絡護理師。',
+          '依照醫療團隊原先提供的疼痛處理方式使用藥物，不要自行增加劑量。',
+        ]
         : painScore === 4
           ? [
-              '疼痛程度已高，請儘速聯絡治療團隊，說明疼痛位置、型態、持續時間及對生活的影響。',
-              '依照既有醫囑使用止痛藥；若效果不佳或副作用明顯，告知治療團隊，不要自行加量或混用藥物。',
-              '若疼痛突然劇烈、合併胸痛、呼吸困難或昏厥，立即尋求緊急醫療協助。',
-            ]
+            '疼痛程度已高，請儘速聯絡治療團隊，說明疼痛位置、型態、持續時間及對生活的影響。',
+            '依照既有醫囑使用止痛藥；若效果不佳或副作用明顯，告知治療團隊，不要自行加量或混用藥物。',
+            '若疼痛突然劇烈、合併胸痛、呼吸困難或昏厥，立即尋求緊急醫療協助。',
+          ]
           : [
-              '疼痛非常嚴重，請立即聯絡治療團隊，說明疼痛程度、位置及是否快速惡化，並依指示接受評估。',
-              '請家人協助聯絡及日常活動；依照原有醫囑用藥，不要自行增加劑量或混用止痛藥。',
-              '若疼痛突然劇烈或合併胸痛、呼吸困難、昏厥、意識改變，立即撥打 119。',
-            ]
+            '疼痛非常嚴重，請立即聯絡治療團隊，說明疼痛程度、位置及是否快速惡化，並依指示接受評估。',
+            '請家人協助聯絡及日常活動；依照原有醫囑用藥，不要自行增加劑量或混用止痛藥。',
+            '若疼痛突然劇烈或合併胸痛、呼吸困難、昏厥、意識改變，立即撥打 119。',
+          ]
 
     add(
       'pain-score',
@@ -417,27 +417,27 @@ const individualRecommendations = computed<IndividualRecommendation[]>(() => {
     const description = buildDescription('fatigue')
     const actions = fatigueScore === 2
       ? [
-          '將一天中的事情分段完成，感到疲倦時安排短暫休息。',
-          '優先安排重要活動，避免一次做太多事；在體力許可及醫療團隊允許下維持輕度活動。',
-          '若疲倦持續增加或開始影響日常生活，請告知護理師。',
-        ]
+        '將一天中的事情分段完成，感到疲倦時安排短暫休息。',
+        '優先安排重要活動，避免一次做太多事；在體力許可及醫療團隊允許下維持輕度活動。',
+        '若疲倦持續增加或開始影響日常生活，請告知護理師。',
+      ]
       : fatigueScore === 3
         ? [
-            '把較重要的活動安排在精神較好的時段，活動中穿插休息，必要時請家人分擔工作。',
-            '記錄疲倦在休息或睡眠後是否改善，以及是否影響洗澡、走路、吃飯等日常活動。',
-            '若休息後仍未改善、持續加重或影響日常活動，請聯絡治療團隊評估原因。',
-          ]
+          '把較重要的活動安排在精神較好的時段，活動中穿插休息，必要時請家人分擔工作。',
+          '記錄疲倦在休息或睡眠後是否改善，以及是否影響洗澡、走路、吃飯等日常活動。',
+          '若休息後仍未改善、持續加重或影響日常活動，請聯絡治療團隊評估原因。',
+        ]
         : fatigueScore === 4
           ? [
-              '疲倦程度已高，請儘速聯絡治療團隊，尤其是休息後仍很疲倦或已難以完成平常活動時。',
-              '暫時減少非必要活動，請家人協助家務及外出；避免勉強運動或獨自進行容易跌倒的活動。',
-              '若同時出現發燒、呼吸困難、胸痛、昏厥或突然明顯虛弱，立即尋求緊急醫療協助。',
-            ]
+            '疲倦程度已高，請儘速聯絡治療團隊，尤其是休息後仍很疲倦或已難以完成平常活動時。',
+            '暫時減少非必要活動，請家人協助家務及外出；避免勉強運動或獨自進行容易跌倒的活動。',
+            '若同時出現發燒、呼吸困難、胸痛、昏厥或突然明顯虛弱，立即尋求緊急醫療協助。',
+          ]
           : [
-              '疲倦非常嚴重，請立即聯絡治療團隊，說明何時開始、休息後是否改善，以及目前能否自行起身和照顧自己。',
-              '請家人協助必要活動，避免獨自外出、上下樓梯或操作可能造成受傷的設備。',
-              '若出現意識改變、昏厥、休息時呼吸困難或胸痛，立即撥打 119。',
-            ]
+            '疲倦非常嚴重，請立即聯絡治療團隊，說明何時開始、休息後是否改善，以及目前能否自行起身和照顧自己。',
+            '請家人協助必要活動，避免獨自外出、上下樓梯或操作可能造成受傷的設備。',
+            '若出現意識改變、昏厥、休息時呼吸困難或胸痛，立即撥打 119。',
+          ]
 
     add(
       'fatigue-score',
@@ -453,27 +453,27 @@ const individualRecommendations = computed<IndividualRecommendation[]>(() => {
     const description = buildDescription('nausea')
     const actions = nauseaScore === 2
       ? [
-          '少量多餐，選擇較清淡、容易入口的食物，避開油膩、辛辣或容易引起不適的氣味。',
-          '記錄容易噁心的食物、氣味與時間，飯後可先保持坐姿或上半身稍微抬高休息。',
-          '若症狀持續或開始影響進食，請告知護理師。',
-        ]
+        '少量多餐，選擇較清淡、容易入口的食物，避開油膩、辛辣或容易引起不適的氣味。',
+        '記錄容易噁心的食物、氣味與時間，飯後可先保持坐姿或上半身稍微抬高休息。',
+        '若症狀持續或開始影響進食，請告知護理師。',
+      ]
       : nauseaScore === 3
         ? [
-            '將食物分成少量多餐，記錄進食量、噁心發生時間及是否有嘔吐。',
-            '若有醫師開立止吐藥，依處方與指定時間使用；不要自行增加劑量或另服成藥。',
-            '若噁心已影響正常進食、飲水，或症狀持續加重，請聯絡治療團隊。',
-          ]
+          '將食物分成少量多餐，記錄進食量、噁心發生時間及是否有嘔吐。',
+          '若有醫師開立止吐藥，依處方與指定時間使用；不要自行增加劑量或另服成藥。',
+          '若噁心已影響正常進食、飲水，或症狀持續加重，請聯絡治療團隊。',
+        ]
         : nauseaScore === 4
           ? [
-              '噁心程度已高，請儘速聯絡治療團隊，評估止吐藥及目前照護方式是否需要調整。',
-              '止吐藥依醫囑使用，不要自行增加劑量、縮短服藥間隔或搭配其他藥物。',
-              '若持續嘔吐、無法保留液體、尿量減少或明顯頭暈，請立即聯絡醫療團隊尋求評估。',
-            ]
+            '噁心程度已高，請儘速聯絡治療團隊，評估止吐藥及目前照護方式是否需要調整。',
+            '止吐藥依醫囑使用，不要自行增加劑量、縮短服藥間隔或搭配其他藥物。',
+            '若持續嘔吐、無法保留液體、尿量減少或明顯頭暈，請立即聯絡醫療團隊尋求評估。',
+          ]
           : [
-              '噁心非常嚴重，請立即聯絡治療團隊，說明是否持續嘔吐、能否進食飲水，以及止吐藥使用情況。',
-              '不要勉強大量進食或飲水；液體補充方式依個人飲水限制及治療團隊指示。',
-              '若無法保留液體、快昏倒、意識改變或尿量顯著減少，立即尋求緊急醫療評估。',
-            ]
+            '噁心非常嚴重，請立即聯絡治療團隊，說明是否持續嘔吐、能否進食飲水，以及止吐藥使用情況。',
+            '不要勉強大量進食或飲水；液體補充方式依個人飲水限制及治療團隊指示。',
+            '若無法保留液體、快昏倒、意識改變或尿量顯著減少，立即尋求緊急醫療評估。',
+          ]
 
     add(
       'nausea-score',
@@ -490,27 +490,27 @@ const individualRecommendations = computed<IndividualRecommendation[]>(() => {
     const numbnessAffectsFunction = /難以出力|走路不穩|拿東西容易掉|扣鈕扣困難|影響走路/.test(description)
     const actions = numbnessScore === 2
       ? [
-          '記錄麻木或刺痛的位置、發生時間及是否持續，觀察有沒有擴大或加重。',
-          '避免直接接觸過熱或過冷物品；使用熱水、洗澡或烹調前先確認溫度，留意手腳是否受傷。',
-          '若麻木逐漸加重，或開始影響拿取物品、扣鈕扣及走路，請告知治療團隊。',
-        ]
+        '記錄麻木或刺痛的位置、發生時間及是否持續，觀察有沒有擴大或加重。',
+        '避免直接接觸過熱或過冷物品；使用熱水、洗澡或烹調前先確認溫度，留意手腳是否受傷。',
+        '若麻木逐漸加重，或開始影響拿取物品、扣鈕扣及走路，請告知治療團隊。',
+      ]
       : numbnessScore === 3
         ? [
-            '持續記錄麻木部位及對手部精細動作、平衡和走路的影響，並告知治療團隊目前變化。',
-            '穿著合腳、防滑的鞋子，保持走道明亮暢通；若平衡變差，請家人陪同走動。',
-            '避免赤腳及直接接觸熱源、冰冷物品或尖銳物；每天留意手腳有無傷口。',
-          ]
+          '持續記錄麻木部位及對手部精細動作、平衡和走路的影響，並告知治療團隊目前變化。',
+          '穿著合腳、防滑的鞋子，保持走道明亮暢通；若平衡變差，請家人陪同走動。',
+          '避免赤腳及直接接觸熱源、冰冷物品或尖銳物；每天留意手腳有無傷口。',
+        ]
         : numbnessScore === 4
           ? [
-              '麻木程度已高，請儘速聯絡治療團隊，說明是否有感覺減退、無力、走路不穩或拿取物品困難。',
-              '避免獨自上下樓梯或進行容易跌倒的活動；必要時請家人陪同並協助日常工作。',
-              '因感覺可能變遲鈍，避免自行處理熱水、火源及尖銳物品，並檢查手腳是否有受傷。',
-            ]
+            '麻木程度已高，請儘速聯絡治療團隊，說明是否有感覺減退、無力、走路不穩或拿取物品困難。',
+            '避免獨自上下樓梯或進行容易跌倒的活動；必要時請家人陪同並協助日常工作。',
+            '因感覺可能變遲鈍，避免自行處理熱水、火源及尖銳物品，並檢查手腳是否有受傷。',
+          ]
           : [
-              '麻木非常嚴重，請立即聯絡治療團隊，說明感覺及活動能力的變化，並依指示接受評估。',
-              '暫停可能造成跌倒、燙傷或割傷的活動；走動時請家人陪同，不要獨自操作熱源或尖銳工具。',
-              '若突然單側無力、臉歪、說話不清或症狀突然發生，立即撥打 119。',
-            ]
+            '麻木非常嚴重，請立即聯絡治療團隊，說明感覺及活動能力的變化，並依指示接受評估。',
+            '暫停可能造成跌倒、燙傷或割傷的活動；走動時請家人陪同，不要獨自操作熱源或尖銳工具。',
+            '若突然單側無力、臉歪、說話不清或症狀突然發生，立即撥打 119。',
+          ]
 
     if (numbnessAffectsFunction) {
       actions.unshift('已出現動作或行走功能影響，請儘速告知治療團隊，不必等到分數升高才聯絡。')
@@ -529,14 +529,14 @@ const individualRecommendations = computed<IndividualRecommendation[]>(() => {
     const count = additionalSymptoms.value.vomitingCount
     add('vomiting', '嘔吐', count >= 3 ? 'contact' : 'observe', `嘔吐 ${count} 次`, count >= 3
       ? [
-          '今天嘔吐次數較多，請儘速聯絡治療團隊，提供次數、開始時間及是否能保留水分。',
-          '依個人飲水限制及治療團隊指示補充液體；不要勉強大量飲水。',
-          '若持續無法喝水、尿量明顯減少、頭暈快昏倒或意識改變，立即尋求醫療評估。',
-        ]
+        '今天嘔吐次數較多，請儘速聯絡治療團隊，提供次數、開始時間及是否能保留水分。',
+        '依個人飲水限制及治療團隊指示補充液體；不要勉強大量飲水。',
+        '若持續無法喝水、尿量明顯減少、頭暈快昏倒或意識改變，立即尋求醫療評估。',
+      ]
       : [
-          '記錄嘔吐時間與次數；若可以飲用，依個人飲水指示少量、分次補充液體。',
-          '止吐藥請依醫囑使用，不要自行加量；若次數增加或無法保留液體，聯絡治療團隊。',
-        ])
+        '記錄嘔吐時間與次數；若可以飲用，依個人飲水指示少量、分次補充液體。',
+        '止吐藥請依醫囑使用，不要自行加量；若次數增加或無法保留液體，聯絡治療團隊。',
+      ])
   }
 
   if (clinicalObservations.value.antiemeticTaken && clinicalObservations.value.antiemeticEffect === 'notHelped') {
@@ -551,14 +551,14 @@ const individualRecommendations = computed<IndividualRecommendation[]>(() => {
     const watery = clinicalObservations.value.stoolConsistency === 'watery'
     add('diarrhea', '腹瀉', count >= 3 || watery ? 'contact' : 'observe', `腹瀉 ${count} 次｜糞便狀態：${watery ? '水樣／稀水狀' : '非水樣或未特別註明'}`, count >= 3 || watery
       ? [
-          '請儘速聯絡治療團隊，告知腹瀉次數、糞便狀態、開始時間及是否伴隨腹痛或發燒。',
-          '補充液體的種類與份量應依治療團隊指示，尤其有飲水限制或其他慢性病時不要自行設定目標。',
-          '若合併血便、劇烈腹痛、明顯頭暈或尿量減少，立即尋求醫療評估。',
-        ]
+        '請儘速聯絡治療團隊，告知腹瀉次數、糞便狀態、開始時間及是否伴隨腹痛或發燒。',
+        '補充液體的種類與份量應依治療團隊指示，尤其有飲水限制或其他慢性病時不要自行設定目標。',
+        '若合併血便、劇烈腹痛、明顯頭暈或尿量減少，立即尋求醫療評估。',
+      ]
       : [
-          '持續記錄次數及糞便狀態，觀察是否增加或轉為水樣。',
-          '依治療團隊提供的飲食與補水指示照護；若腹瀉增加、持續或合併其他警訊，聯絡護理師。',
-        ])
+        '持續記錄次數及糞便狀態，觀察是否增加或轉為水樣。',
+        '依治療團隊提供的飲食與補水指示照護；若腹瀉增加、持續或合併其他警訊，聯絡護理師。',
+      ])
   }
 
   if (additionalSymptoms.value.constipation) {
@@ -573,13 +573,13 @@ const individualRecommendations = computed<IndividualRecommendation[]>(() => {
     const severity = clinicalObservations.value.abdominalPainSeverity
     add('abdominal-pain', `腹痛（${severity}/10）`, severity >= 7 ? 'contact' : 'observe', `腹痛程度 ${severity}/10`, severity >= 7
       ? [
-          '腹痛程度偏高，請立即聯絡治療團隊，確認是否需要立即就醫評估。',
-          '若疼痛突然劇烈、持續惡化，或合併發燒、血便、腹部明顯脹硬或昏厥，請立即就醫。',
-        ]
+        '腹痛程度偏高，請立即聯絡治療團隊，確認是否需要立即就醫評估。',
+        '若疼痛突然劇烈、持續惡化，或合併發燒、血便、腹部明顯脹硬或昏厥，請立即就醫。',
+      ]
       : [
-          '記錄疼痛位置、開始時間、持續多久及與進食／排便的關係。',
-          '若疼痛持續、逐漸加重或影響進食活動，請聯絡治療團隊。',
-        ])
+        '記錄疼痛位置、開始時間、持續多久及與進食／排便的關係。',
+        '若疼痛持續、逐漸加重或影響進食活動，請聯絡治療團隊。',
+      ])
   }
 
   if (additionalSymptoms.value.mouthSores) {
@@ -962,24 +962,7 @@ function goHome() {
         </div>
 
 
-        <div v-if="hasBreathingWarning" class="warning-card critical-warning" role="alert" aria-live="assertive">
-          <strong>⛔ 緊急症狀警示：呼吸或胸部異常</strong>
 
-          <p v-if="additionalSymptoms.shortnessOfBreath">
-            呼吸困難或喘不過氣需要立即醫療評估。
-            請立即尋求緊急醫療協助。
-          </p>
-
-          <p v-if="clinicalObservations.chestPain">
-            胸痛或胸口壓迫感需要立即醫療評估。
-            請立即尋求緊急醫療協助。
-          </p>
-
-          <p>
-            請勿等待線上訊息回覆。
-            若症狀嚴重或正在惡化，請立即前往急診或尋求緊急救援。
-          </p>
-        </div>
 
         <div v-if="hasInfectionWarning && !hasCriticalWarning" class="warning-card attention-warning" role="alert">
           <strong>感染相關症狀提醒</strong>
@@ -1176,7 +1159,24 @@ function goHome() {
             出現尿量減少、持續嘔吐腹瀉或明顯頭暈時，請立即聯絡醫療團隊或尋求緊急評估。
           </div>
         </div>
+        <div v-if="hasBreathingWarning" class="warning-card critical-warning" role="alert" aria-live="assertive">
+          <strong>⛔ 緊急症狀警示：呼吸或胸部異常</strong>
 
+          <p v-if="additionalSymptoms.shortnessOfBreath">
+            呼吸困難或喘不過氣需要立即醫療評估。
+            請立即尋求緊急醫療協助。
+          </p>
+
+          <p v-if="clinicalObservations.chestPain">
+            胸痛或胸口壓迫感需要立即醫療評估。
+            請立即尋求緊急醫療協助。
+          </p>
+
+          <p>
+            請勿等待線上訊息回覆。
+            若症狀嚴重或正在惡化，請立即前往急診或尋求緊急救援。
+          </p>
+        </div>
         <div class="symptom-card">
           <h3>體重與日常活動</h3>
           <label class="field-label">今天體重（公斤，選填）</label>
@@ -1273,12 +1273,8 @@ function goHome() {
           <p>以下列出本次回報中需要留意的症狀與照護建議。</p>
         </div>
 
-        <article
-          v-for="item in individualRecommendations"
-          :key="item.id"
-          class="recommendation-card"
-          :class="`recommendation-${item.priority}`"
-        >
+        <article v-for="item in individualRecommendations" :key="item.id" class="recommendation-card"
+          :class="`recommendation-${item.priority}`">
           <div class="recommendation-card-heading">
             <h4>{{ item.title }}</h4>
             <span class="recommendation-priority" :class="`priority-${item.priority}`">
@@ -1305,8 +1301,8 @@ function goHome() {
       </button>
     </section>
     <!-- 成功送出後，紅燈或呼吸／胸痛警訊會顯示全螢幕緊急警報 -->
-    <div v-if="showCriticalAlert && submitted" class="critical-alert-overlay" role="alertdialog"
-      aria-modal="true" aria-labelledby="critical-alert-title">
+    <div v-if="showCriticalAlert && submitted" class="critical-alert-overlay" role="alertdialog" aria-modal="true"
+      aria-labelledby="critical-alert-title">
       <section class="critical-alert-dialog">
         <div class="critical-alert-icon">!</div>
 
@@ -1337,11 +1333,8 @@ function goHome() {
 
         <section v-if="individualRecommendations.length > 0" class="critical-recommendations">
           <h3>需要留意的症狀與照護建議</h3>
-          <article
-            v-for="item in individualRecommendations"
-            :key="`urgent-${item.id}`"
-            class="critical-recommendation-item"
-          >
+          <article v-for="item in individualRecommendations" :key="`urgent-${item.id}`"
+            class="critical-recommendation-item">
             <strong>{{ item.title }}</strong>
             <span>{{ item.priority === 'urgent' ? '緊急處理' : item.priority === 'contact' ? '儘速聯絡' : '觀察與照護' }}</span>
             <p v-if="shouldShowRecommendationCondition(item)">{{ item.condition }}</p>
@@ -1377,9 +1370,9 @@ function goHome() {
           </p>
         </div>
 
-     <button type="button" class="critical-alert-button" @click="goHome">
-  我已了解，返回病人首頁
-</button>
+        <button type="button" class="critical-alert-button" @click="goHome">
+          我已了解，返回病人首頁
+        </button>
       </section>
     </div>
   </main>
