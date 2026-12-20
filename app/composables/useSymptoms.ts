@@ -231,19 +231,31 @@ export function useSymptoms() {
    * 新增的觀察內容會存入備註供護理人員閱讀；若要讓它們也自動改變紅黃綠，
    * 必須同步調整 Firestore Rules 與護理端風險邏輯，不能只改前端。
    */
+
+  /**
+   * 紅燈：所有會觸發緊急警報的條件。
+   * 黃燈：需要進一步關注的症狀。
+   * 綠燈：未符合紅燈或黃燈條件。
+   *
+   * 呼吸困難與胸痛也納入紅燈，確保病人端警報、
+   * Firestore 儲存的 riskLevel，以及護理師端風險顯示一致。
+   */
   function calculateRisk(report: SymptomReport): RiskLevel {
     const extra = report.additionalSymptoms
+    const observation = report.clinicalObservations
 
-    // 紅色：體溫達 38°C 或以上，或有出血傾向
+    // 紅色：任何緊急警報條件都判定為紅燈
     if (
       report.temperature >= 38 ||
       report.bleeding ||
-      extra.bruising
+      extra.bruising ||
+      extra.shortnessOfBreath ||
+      observation?.chestPain === true
     ) {
       return 'red'
     }
 
-    // 黃色：主要症狀、其他已納入結構化資料的警示條件
+    // 黃色：需要進一步關注的症狀
     if (
       report.pain >= 4 ||
       report.fatigue >= 4 ||
@@ -253,7 +265,6 @@ export function useSymptoms() {
       extra.diarrheaCount >= 3 ||
       extra.swallowingDifficulty ||
       extra.chills ||
-      extra.shortnessOfBreath ||
       extra.urineReduced ||
       extra.foodIntake === 'none'
     ) {
@@ -262,6 +273,7 @@ export function useSymptoms() {
 
     return 'green'
   }
+
 
   function validateReport(report: SymptomReport) {
     const scores = [report.pain, report.fatigue, report.nausea, report.numbness]
