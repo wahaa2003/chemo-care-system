@@ -4,6 +4,7 @@ import {
   onMounted,
   onBeforeUnmount,
   watch,
+  nextTick,
 } from 'vue'
 import { doc, getDoc } from 'firebase/firestore'
 
@@ -26,7 +27,31 @@ const {
 let stopListening: (() => void) | null = null
 
 const processingReadIds = new Set<string>()
+// 聊天訊息區域
+const messagesContainer = ref<HTMLElement | null>(null)
 
+// 自動捲動到最新訊息
+async function scrollMessagesToBottom() {
+  await nextTick()
+
+  const container = messagesContainer.value
+
+  if (container) {
+    container.scrollTop = container.scrollHeight
+  }
+}
+
+// 訊息更新後，自動滑到最底部
+watch(
+  messages,
+  () => {
+    scrollMessagesToBottom()
+  },
+  {
+    deep: true,
+    flush: 'post',
+  }
+)
 const nurseId = ref('')
 const messageText = ref('')
 const sending = ref(false)
@@ -209,7 +234,7 @@ onBeforeUnmount(() => {
         </div>
 
         <template v-else>
-          <div class="messages">
+          <div ref="messagesContainer" class="messages">
             <div v-if="loading" class="empty">
               正在載入訊息...
             </div>

@@ -1,12 +1,77 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
+import { collection, onSnapshot, query, where } from 'firebase/firestore'
+import { onAuthStateChanged } from 'firebase/auth'
 
 definePageMeta({
   middleware: 'auth',
 })
 
 const { profile, logout } = useAuth()
+const { $db, $auth } = useNuxtApp()
 
+// 是否有護理師傳來尚未閱讀的訊息
+const hasUnreadNurseMessage = ref(false)
+
+let stopUnreadMessageListener: (() => void) | null = null
+let stopAuthStateListener: (() => void) | null = null
+
+// 監聽目前病人的未讀護理師訊息
+function listenForUnreadNurseMessages(patientId: string) {
+  stopUnreadMessageListener?.()
+  stopUnreadMessageListener = null
+
+  // 先只查詢目前病人的所有訊息
+  const messagesQuery = query(
+    collection($db, 'messages'),
+    where('patientId', '==', patientId)
+  )
+
+  stopUnreadMessageListener = onSnapshot(
+    messagesQuery,
+    (snapshot) => {
+      // 再從查詢結果中找出護理師傳來、尚未閱讀的訊息
+      hasUnreadNurseMessage.value = snapshot.docs.some((messageDoc) => {
+        const message = messageDoc.data()
+
+        return (
+          message.senderRole === 'nurse' &&
+          message.isRead === false
+        )
+      })
+
+      console.log(
+        '目前是否有護理師未讀訊息：',
+        hasUnreadNurseMessage.value
+      )
+    },
+    (error) => {
+      console.error('讀取護理師未讀訊息失敗：', error)
+    }
+  )
+}
+
+// 等待登入狀態確認後開始監聽
+onMounted(() => {
+  stopAuthStateListener = onAuthStateChanged(
+    $auth,
+    (user) => {
+      stopUnreadMessageListener?.()
+      stopUnreadMessageListener = null
+      hasUnreadNurseMessage.value = false
+
+      if (user) {
+        listenForUnreadNurseMessages(user.uid)
+      }
+    }
+  )
+})
+
+// 離開頁面時停止監聽
+onUnmounted(() => {
+  stopUnreadMessageListener?.()
+  stopAuthStateListener?.()
+})
 // 病人首頁的鼓勵標語
 const welcomeSlogans = [
   '記得照顧自己的身體，並依照醫療團隊的指示，持續記錄每日健康狀況。',
@@ -89,23 +154,27 @@ async function handleLogout() {
       </div>
 
       <div class="feature-grid">
+
+        <!-- 01：填寫表單 -->
         <article class="feature-card">
           <div class="feature-top">
-            <span class="feature-icon">♡</span>
+            <span class="feature-icon">✎</span>
             <span class="feature-number">01</span>
           </div>
 
-          <h3>每日症狀回報</h3>
+          <h3>填寫症狀表單</h3>
 
           <p>
-            記錄今天的身體狀況與不適症狀，
-            協助醫療團隊掌握健康變化。
+            記錄今天的身體狀況、化療副作用與不適症狀，
+            協助醫療團隊掌握居家健康情形。
           </p>
 
           <NuxtLink to="/patient/report" class="feature-link">
-            填寫今日回報 →
+            填寫今日狀況 →
           </NuxtLink>
         </article>
+
+        <!-- 02：健康日誌 -->
         <article class="feature-card">
           <div class="feature-top">
             <span class="feature-icon">▤</span>
@@ -123,6 +192,8 @@ async function handleLogout() {
             查看健康日誌 →
           </NuxtLink>
         </article>
+
+        <!-- 03：居家照護清單 -->
         <article class="feature-card">
           <div class="feature-top">
             <span class="feature-icon">✓</span>
@@ -141,19 +212,33 @@ async function handleLogout() {
           </NuxtLink>
         </article>
 
-
-
+        <!-- 04：護理師訊息 -->
         <article class="feature-card">
           <div class="feature-top">
             <span class="feature-icon">☏</span>
-            <span class="feature-number">04</span>
+
+            <span v-if="hasUnreadNurseMessage" class="unread-notice">
+              有新訊息
+            </span>
+
+            <span v-else class="feature-number">04</span>
           </div>
+
           <h3>護理師訊息</h3>
-          <p>查看護理師的關懷與回覆，維持病人與醫療團隊的雙向聯繫。</p>
+
+          <p>
+            查看護理師的關懷與回覆，維持病人與醫療團隊的雙向聯繫。
+          </p>
+
+          <p v-if="hasUnreadNurseMessage" class="unread-description">
+            護理師傳來的訊息尚未閱讀，請開啟查看。
+          </p>
+
           <NuxtLink to="/patient/messages" class="message-link">
             開啟訊息 →
           </NuxtLink>
         </article>
+
       </div>
     </section>
 
@@ -462,6 +547,29 @@ async function handleLogout() {
 .message-link:hover,
 .feature-link:hover {
   background: #a56650;
+}
+
+.unread-notice {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border-radius: 20px;
+  background: #fce4e1;
+  color: #c44940;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.unread-description {
+  min-height: auto !important;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #fff0ed;
+  color: #bd514b !important;
+  font-size: 0.9rem !important;
+  font-weight: 600;
+  line-height: 1.7;
 }
 
 @media (max-width: 600px) {
